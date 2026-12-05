@@ -1,3 +1,5 @@
+import { confirmJourney, journeyFailure } from "@/lib/offline/journey-start";
+import { readVisitSessions } from "@/lib/offline/visit-sessions";
 import { propertyLabel } from "@/lib/property-label";
 import { createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
 import { useState, useEffect } from "react";
@@ -77,6 +79,8 @@ const PROPERTY_STATUS_MAP: Record<string, string> = {
 };
 
 export const Route = createFileRoute("/_authenticated/property/$propertyId")({
+  validateSearch: (s: Record<string, unknown>): { sessionId?: string } =>
+    typeof s.sessionId === "string" ? { sessionId: s.sessionId } : {},
   component: PropertyVisitPage,
 });
 
@@ -132,6 +136,7 @@ function operationalDateBR(value: string | Date | null | undefined): string | nu
 }
 
 function PropertyVisitPage() {
+  const { sessionId } = Route.useSearch();
   const { propertyId } = useParams({ from: "/_authenticated/property/$propertyId" });
   const navigate = useNavigate();
   const [status, setStatus] = useState<string>("visited");
@@ -223,7 +228,7 @@ function PropertyVisitPage() {
     fetchDailyStats();
     fetchAgentData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [propertyId]);
+  }, [propertyId, sessionId]);
 
   // Marca formulário como sujo quando o usuário edita campos
   useEffect(() => {
@@ -400,6 +405,7 @@ function PropertyVisitPage() {
   async function fetchData() {
     if (!propertyId) return;
     
+    setActiveSession(null);
     setIsLoading(true);
     setError(null);
     try {
@@ -461,29 +467,28 @@ function PropertyVisitPage() {
       // pausada ou pertencer a outro quarteirão/data; ao salvar, activeSession
       // ficava nula e o app exibia "Inicie uma jornada de trabalho primeiro".
       const targetBlockId = prop?.block_id ? String(prop.block_id) : null;
-      const targetBlockNumber = prop?.block_number != null ? String(prop.block_number) : null;
+      if (!targetBlockId) {
+        setError("Imóvel sem quarteirão vinculado. Confira o boletim RG.");
+        return;
+      }
       const isWithinSessionWindow = (sessionDate: unknown) => {
         const value = String(sessionDate ?? "");
         if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
         return isOperationalDateInWindow(value, getOperationalDate(), 5, MAX_FUTURE_PRODUCTION_DAYS);
       };
 
-      const sessionRows = await listRemoteOrCache<any>({
+      const sessionRows = await readVisitSessions(user.id, {
         name: "field_work_sessions",
-        remote: () =>
-          supabase
-            .from("field_work_sessions")
-            .select("*")
-            .eq("user_id", user.id)
-            .in("status", ["in_progress", "paused"])
-            .order("updated_at", { ascending: false }) as any,
+        remote: () => {
+          const query = supabase.from("field_work_sessions").select("*").eq("user_id", user.id);
+          return (sessionId
+            ? query.eq("id", sessionId)
+            : query.in("status", ["in_progress", "paused"]).order("updated_at", { ascending: false })) as any;
+        },
         filter: (r) => {
-          const blockMatches = targetBlockId
-            ? String(r.block_id ?? "") === targetBlockId
-            : targetBlockNumber
-              ? String(r.block_number ?? "") === targetBlockNumber
-              : true;
+          const blockMatches = String(r.block_id ?? "") === targetBlockId;
           return (
+            (!sessionId || r.id === sessionId) &&
             r.user_id === user.id &&
             ["in_progress", "paused"].includes(String(r.status)) &&
             blockMatches &&
@@ -514,6 +519,7 @@ function PropertyVisitPage() {
             updated_at: new Date().toISOString(),
           });
           session = { ...session, ...(resumed ?? {}), status: "in_progress" };
+          await confirmJourney(session);
           console.log("[JOURNEY_AUTO_RESUMED_PROPERTY]", {
             session_id: session.id,
             session_date: session.session_date,
@@ -521,13 +527,17 @@ function PropertyVisitPage() {
             block_number: session.block_number ?? null,
           });
         } catch (e: any) {
-          console.warn("[JOURNEY_AUTO_RESUME_PROPERTY_ERR]", {
-            session_id: session.id,
-            error: e?.message,
-          });
+          setError(e?.message || "Não foi possível retomar a jornada.");
+          return;
         }
       }
-      
+      if (!session && sessionId) {
+        const failed = await db.mutations.where("table").equals("field_work_sessions")
+          .filter(m => m.status === "error" && m.payload.user_id === user.id && m.payload.id === sessionId).first();
+        setError(failed ? journeyFailure(failed) : "Jornada indisponível. Confira a data, o quarteirão e a sincronização.");
+        return;
+      }
+
         if (session) {
           setActiveSession(session);
           
@@ -712,7 +722,7 @@ function PropertyVisitPage() {
   const handleStatusChange = async (newStatus: string) => {
 
     if (!activeSession || isUpdatingStatus || !propertyId) {
-      if (!activeSession) toast.error("Inicie uma jornada de trabalho primeiro.");
+      if (!activeSession) toast.error("Jornada não encontrada para este imóvel. Volte ao Trabalho de Campo e confira o quarteirão e a data.", { action: { label: "Ver jornada", onClick: () => navigate({ to: "/field-work" }) } });
       return;
     }
 
@@ -780,7 +790,7 @@ function PropertyVisitPage() {
 
   const handleSave = async () => {
     if (!activeSession || !propertyId) {
-      toast.error("Inicie uma jornada de trabalho primeiro.");
+      toast.error("Jornada não encontrada para este imóvel. Volte ao Trabalho de Campo e confira o quarteirão e a data.", { action: { label: "Ver jornada", onClick: () => navigate({ to: "/field-work" }) } });
       return;
     }
 
@@ -886,7 +896,7 @@ function PropertyVisitPage() {
 
       if (nextProperty) {
         toast.success(`✅ ${offlineHint}`, { description: "Carregando próximo imóvel..." });
-        navigate({ to: `/property/${nextProperty.id}` });
+        navigate({ to: "/property/$propertyId", params: { propertyId: nextProperty.id }, search: { sessionId: activeSession?.id ?? sessionId } });
       } else if (!navigationReady) {
         // Sem a lista do quarteirão, não é seguro declarar que este é o último
         // imóvel. A visita fica salva localmente, mas o fechamento não é aberto
@@ -989,7 +999,7 @@ function PropertyVisitPage() {
       >
         <DigitalBulletinTable 
           properties={blockProperties} 
-          onPropertyClick={(p) => navigate({ to: `/property/${p.id}` })}
+          onPropertyClick={(p) => navigate({ to: "/property/$propertyId", params: { propertyId: p.id }, search: { sessionId: activeSession?.id ?? sessionId } })}
           onStatusUpdate={() => {}}
         />
       </LandscapeBulletinLayout>
@@ -1123,7 +1133,7 @@ function PropertyVisitPage() {
               <Button 
                 variant="ghost" 
                 size="icon" 
-                onClick={() => { if (confirmLeaveIfDirty()) navigate({ to: `/property/${prevProperty.id}` }); }} 
+                onClick={() => { if (confirmLeaveIfDirty()) navigate({ to: "/property/$propertyId", params: { propertyId: prevProperty.id }, search: { sessionId: activeSession?.id ?? sessionId } }); }}
                 className="rounded-2xl bg-slate-50 active:scale-95 transition-all"
                 title={prevProperty ? `Anterior: ${propertyLabel(prevProperty)}` : "Imóvel anterior"}
               >
@@ -1142,7 +1152,7 @@ function PropertyVisitPage() {
               <Button 
                 variant="ghost" 
                 size="icon" 
-                onClick={() => { if (confirmLeaveIfDirty()) navigate({ to: `/property/${nextProperty.id}` }); }} 
+                onClick={() => { if (confirmLeaveIfDirty()) navigate({ to: "/property/$propertyId", params: { propertyId: nextProperty.id }, search: { sessionId: activeSession?.id ?? sessionId } }); }}
                 className="rounded-2xl bg-slate-50 active:scale-95 transition-all"
                 title={nextProperty ? `Próximo: ${propertyLabel(nextProperty)}` : "Próximo imóvel"}
               >
@@ -1629,7 +1639,7 @@ function PropertyVisitPage() {
               <Button
                 variant="outline"
                 size="icon"
-                onClick={() => { if (confirmLeaveIfDirty()) navigate({ to: `/property/${prevProperty.id}` }); }}
+                onClick={() => { if (confirmLeaveIfDirty()) navigate({ to: "/property/$propertyId", params: { propertyId: prevProperty.id }, search: { sessionId: activeSession?.id ?? sessionId } }); }}
                 className="h-12 w-12 shrink-0 rounded-xl border-slate-200 bg-slate-50 text-slate-500"
                 title={prevProperty ? `Anterior: ${propertyLabel(prevProperty)}` : "Imóvel anterior"}
               >
@@ -1648,7 +1658,7 @@ function PropertyVisitPage() {
               <Button
                 variant="outline"
                 size="icon"
-                onClick={() => { if (confirmLeaveIfDirty()) navigate({ to: `/property/${nextProperty.id}` }); }}
+                onClick={() => { if (confirmLeaveIfDirty()) navigate({ to: "/property/$propertyId", params: { propertyId: nextProperty.id }, search: { sessionId: activeSession?.id ?? sessionId } }); }}
                 className="h-12 w-12 shrink-0 rounded-xl border-slate-200 bg-slate-50 text-slate-600"
                 title={nextProperty ? `Próximo: ${propertyLabel(nextProperty)}` : "Próximo imóvel"}
               >

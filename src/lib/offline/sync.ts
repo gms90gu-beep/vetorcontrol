@@ -1,3 +1,4 @@
+import { conflictMessage } from "../visit-sessions";
 // SyncEngine — drena a fila de mutações para o Supabase quando online.
 import { supabase } from "@/integrations/supabase/client";
 import { db, type Mutation } from "./db";
@@ -84,6 +85,17 @@ async function remoteRowExists(table: "field_work_sessions" | "visits", id: stri
   return Boolean(data?.id);
 }
 
+async function verifyJourneyConflict(table: string, row: any) {
+  if (table !== "field_work_sessions") return;
+  const { data, error } = await supabase.from("field_work_sessions")
+    .select("id,user_id,block_id,session_date,status").eq("id", row.id).maybeSingle();
+  if (error) throw error;
+  if (!data || data.id !== row.id || data.user_id !== row.user_id || data.block_id !== row.block_id ||
+      data.session_date !== row.session_date || data.status !== row.status) {
+    throw new Error(conflictMessage);
+  }
+}
+
 async function restoreCachedRow(table: "field_work_sessions" | "visits", id: string): Promise<void> {
   if (await remoteRowExists(table, id)) return;
 
@@ -102,6 +114,7 @@ async function restoreCachedRow(table: "field_work_sessions" | "visits", id: str
 
   const { error } = await supabase.from(table as any).insert(stripUpdatedAt(table, row));
   if (error && !isDuplicateKey(error)) throw error;
+  if (error) await verifyJourneyConflict(table, row);
 }
 
 async function ensureMutationDependencies(m: Mutation): Promise<void> {
@@ -132,6 +145,7 @@ async function applyMutation(m: Mutation): Promise<void> {
     const { error } = await supabase.from(table).insert(payload);
     if (error) {
       if (isDuplicateKey(error)) {
+        await verifyJourneyConflict(table, payload);
         console.warn(`[SYNC] insert ${table} já existia no servidor — tratando como sucesso.`);
         return;
       }
@@ -147,6 +161,12 @@ async function applyMutation(m: Mutation): Promise<void> {
   }
   if (m.op === "update") {
     if (!m.pk) throw new Error("update sem pk");
+    if (table === "field_work_sessions") {
+      const { data, error } = await supabase.from("field_work_sessions").update(payload).eq("id", m.pk).select("id").maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error("Jornada não encontrada ou sem permissão para atualizar.");
+      return;
+    }
     const { error } = await supabase.from(table).update(payload).eq("id", m.pk);
     if (error) throw error;
     return;
