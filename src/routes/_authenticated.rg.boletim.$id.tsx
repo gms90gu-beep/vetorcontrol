@@ -159,69 +159,6 @@ function BoletimView() {
         }
       }
 
-      // 2) Fallback: id pode ser block_id
-      if (!b) {
-        try {
-          const rows = await listRemoteOrCache<any>({
-            name: "boletins_rg",
-            remote: () =>
-              supabase.from("boletins_rg").select("*").eq("block_id", id).order("created_at", { ascending: false }).limit(1) as any,
-            filter: (r) => r.block_id === id,
-          });
-          if (rows && rows.length > 0) {
-            b = [...rows].sort((x: any, y: any) => String(y.created_at || "").localeCompare(String(x.created_at || "")))[0] as Boletim;
-          }
-        } catch {}
-      }
-
-      // 3) Online: criar boletim a partir do block. Offline: não criar.
-      if (!b && online) {
-        const { data: { user } } = await safeGetUser();
-        if (!user) throw new Error("Não autenticado");
-
-        const { data: blockRow } = await supabase
-          .from("blocks").select("*").eq("id", id).maybeSingle();
-
-        if (!blockRow) {
-          setLoadError({ kind: "not_found", message: "Boletim não encontrado." });
-          return;
-        }
-
-        const { data: profile } = await supabase
-          .from("profiles").select("full_name, registration_number, city")
-          .eq("id", user.id).maybeSingle();
-
-        const { data: agentRow } = await supabase
-          .from("agents").select("name, registration_id, municipality")
-          .eq("profile_id", user.id).maybeSingle();
-
-        const insertPayload = {
-          block_id: blockRow.id,
-          block_number: blockRow.number ?? null,
-          agent_id: user.id,
-          // Bug: "uf" saía sempre fixo em "CE" (Ceará), não importa onde o
-          // agente realmente trabalhe — não existe campo de estado em
-          // agents/profiles para derivar isso automaticamente, e o valor
-          // fixo gravava um dado errado num documento oficial (BRG/FUNASA)
-          // para qualquer agente fora do Ceará. Deixa null — o campo é
-          // editável e também auto-preenchido via GPS em rg.editar.$id.tsx.
-          uf: null,
-          municipality: agentRow?.municipality ?? profile?.city ?? null,
-          agent_name: agentRow?.name ?? profile?.full_name ?? null,
-          agent_registration: agentRow?.registration_id ?? profile?.registration_number ?? null,
-        };
-        const { data: created, error: createErr } = await supabase
-          .from("boletins_rg").insert(insertPayload).select().single();
-        if (createErr) {
-          if (/permission|denied|policy|rls/i.test(createErr.message)) {
-            setLoadError({ kind: "forbidden", message: "Você não possui acesso para criar este boletim." });
-            return;
-          }
-          throw createErr;
-        }
-        b = created as Boletim;
-      }
-
       if (!b) {
         setLoadError({
           kind: "not_found",
@@ -256,8 +193,7 @@ function BoletimView() {
 
       setBoletim(b);
 
-      // 4) Imóveis — resolução em cadeia (boletim_id → block_id → block_number).
-      //    Qualquer relacionamento que produzir resultado é utilizado.
+      // 4) Imóveis — somente pelo boletim selecionado.
       const lookupFilters = { boletim_id: b.id, block_id: b.block_id, block_number: b.block_number };
       setViewerFilters(lookupFilters);
       console.log("[RG_VIEWER_LOOKUP]", lookupFilters);
@@ -283,40 +219,6 @@ function BoletimView() {
       if (byBoletim && byBoletim.length) {
         propsRaw = byBoletim as any[];
         usedRel = "boletim_id";
-      }
-
-      // (b) fallback por block_id (Dexie + remoto)
-      if (!propsRaw.length && b.block_id) {
-        const byBlockId = await listRemoteOrCache<any>({
-          name: "properties",
-          remote: () =>
-            supabase
-              .from("properties")
-              .select("id, street_name, side, number, sequence, complement, type, inhabitants, latitude, longitude, geocoded_at, had_previous_focus, status, boletim_id, block_id, block_number")
-              .eq("block_id", b!.block_id as string)
-              .order("sequence", { ascending: true }) as any,
-          filter: (p) => p.block_id === b!.block_id,
-        });
-        if (byBlockId && byBlockId.length) {
-          propsRaw = byBlockId as any[];
-          usedRel = "block_id";
-          viewerSource = (byBlockId as any)?.source || viewerSource;
-        }
-        console.log("[RG_VIEWER_BLOCK_FILTER]", { block_id: b.block_id, count: byBlockId?.length || 0 });
-      }
-
-      // (c) fallback por block_number (cache local; resolve também o block_id pelo número)
-      if (!propsRaw.length && b.block_number) {
-        const byNumber = await listRemoteOrCache<any>({
-          name: "properties",
-          remote: () => Promise.resolve({ data: [] as any[], error: null }) as any,
-          filter: (p) => String(p.block_number) === String(b!.block_number),
-        });
-        if (byNumber && byNumber.length) {
-          propsRaw = byNumber as any[];
-          usedRel = "block_number";
-          viewerSource = (byNumber as any)?.source || "cache";
-        }
       }
 
       console.log("[RG_VIEWER_PROPERTIES]", { boletim_id: b.id, relationship: usedRel, count: propsRaw.length, source: viewerSource });

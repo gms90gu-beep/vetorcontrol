@@ -335,7 +335,7 @@ export function usePropertyRecords(userId?: string): UseOfflineDataResult<Proper
     () =>
       userId
         ? db.properties.where('userId').equals(userId).filter((r) => !r._deletedAt).toArray()
-        : db.properties.filter((r) => !r._deletedAt).toArray(),
+        : [],
     [userId],
     [] as PropertyRecord[]
   ) ?? [];

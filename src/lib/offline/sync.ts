@@ -223,6 +223,8 @@ async function purgeInvalidTmpMutations(): Promise<number> {
 
 async function runFlushMutations(options?: { retryErroredImmediately?: boolean }): Promise<{ ok: number; failed: number }> {
   if (typeof navigator !== "undefined" && !navigator.onLine) return { ok: 0, failed: 0 };
+  const accountDb = db;
+  if (!accountDb.owner && !import.meta.env.TEST) return { ok: 0, failed: 0 };
   running = true;
   syncingFlag = true;
   console.log("[SYNC_ENGINE_START]", { ts: Date.now() });
@@ -238,7 +240,7 @@ async function runFlushMutations(options?: { retryErroredImmediately?: boolean }
     // disponíveis (caso contrário ficam parados, com lastError visível no modal,
     // até o operador resolver a causa raiz — evita loop infinito de retentativa).
     const now = Date.now();
-    await db.mutations
+    await accountDb.mutations
       .where("status").equals("error")
       .and((m) =>
         (m.tries || 0) < MAX_RETRIES &&
@@ -247,13 +249,15 @@ async function runFlushMutations(options?: { retryErroredImmediately?: boolean }
       .modify({ status: "pending", ...(options?.retryErroredImmediately ? { nextRetryAt: undefined } : {}) });
 
     // FIFO — apenas pending agora
-    const pending = await db.mutations
+    const pending = await accountDb.mutations
       .where("status").equals("pending")
       .sortBy("createdAt");
 
     if (pending.length > 0) console.log(`[SYNC] Pendências locais: ${pending.length}`);
 
     for (const m of pending) {
+      if (db !== accountDb) break;
+      if (accountDb.owner && (await supabase.auth.getSession()).data.session?.user.id !== accountDb.owner) break;
       if (typeof navigator !== "undefined" && !navigator.onLine) break;
 
       // Claim atômico: outra aba pode ter lido a mesma lista de "pending" e já
@@ -261,17 +265,18 @@ async function runFlushMutations(options?: { retryErroredImmediately?: boolean }
       // leitura+escrita entre abas na mesma origem, então só uma aba consegue
       // marcar "syncing" com sucesso — a outra vê status !== "pending" e pula.
       if (m.id === undefined) continue;
-      const claimed = await db.transaction("rw", db.mutations, async () => {
-        const fresh = await db.mutations.get(m.id as number);
+      const claimed = await accountDb.transaction("rw", accountDb.mutations, async () => {
+        const fresh = await accountDb.mutations.get(m.id as number);
         if (!fresh || fresh.status !== "pending") return false;
-        await db.mutations.update(m.id as number, { status: "syncing" });
+        await accountDb.mutations.update(m.id as number, { status: "syncing" });
         return fresh;
       });
       if (!claimed) continue;
+      if (db !== accountDb) break;
 
       try {
         await applyMutation(claimed);
-        await db.mutations.delete(m.id!); // só remove após confirmação do Supabase
+        await accountDb.mutations.delete(m.id!); // só remove após confirmação do Supabase
         ok++;
       } catch (e: any) {
         failed++;
@@ -283,7 +288,7 @@ async function runFlushMutations(options?: { retryErroredImmediately?: boolean }
         const lastError = isJourneyTable && isJourneyPermissionError(e)
           ? journeyPermissionMessage()
           : e?.message || String(e);
-        await db.mutations.update(m.id!, {
+        await accountDb.mutations.update(m.id!, {
           status: "error",
           tries,
           lastError,

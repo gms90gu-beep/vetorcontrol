@@ -330,8 +330,6 @@ function RGPage() {
             .filter((property) => {
               if (!property) return false;
               if (property.boletim_id && String(property.boletim_id) === String(record.id)) return true;
-              if (blockId && property.block_id && String(property.block_id) === blockId) return true;
-              if (blockNumber && property.block_number && String(property.block_number) === blockNumber) return true;
               return false;
             });
 
@@ -647,21 +645,12 @@ function RGPage() {
     setPdfBusy(b.id);
     const tid = toast.loading("Gerando PDF...");
     try {
-      // Load properties linked to this boletim (fallback to block_number).
-      let { data: props } = await supabase
+      // Load properties linked to this boletim.
+      const { data: props } = await supabase
         .from("properties")
         .select("id, number, complement, type, street_name, side, sequence, inhabitants, status, observations")
         .eq("boletim_id", b.id)
         .order("sequence", { ascending: true });
-
-      if ((!props || props.length === 0) && b.block_number) {
-        const fb = await supabase
-          .from("properties")
-          .select("id, number, complement, type, street_name, side, sequence, inhabitants, status, observations")
-          .eq("block_number", b.block_number)
-          .order("sequence", { ascending: true });
-        props = fb.data || [];
-      }
 
       console.log("[RG PDF] Imóveis retornados:", props?.length || 0);
 
