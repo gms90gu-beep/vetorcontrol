@@ -29,6 +29,7 @@ export type Database = {
           updated_at: string | null
           work_status: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           id?: string
@@ -65,6 +66,7 @@ export type Database = {
           id: string
           name: string
         }
+        ComputedFields: never
         Insert: {
           code?: string | null
           id?: string
@@ -89,6 +91,7 @@ export type Database = {
           metadata: Json | null
           target_id: string | null
         }
+        ComputedFields: never
         Insert: {
           action: string
           actor_email?: string | null
@@ -138,6 +141,7 @@ export type Database = {
           updated_at: string
           visited_properties: number
         }
+        ComputedFields: never
         Insert: {
           agent_id: string
           block_number: string
@@ -221,6 +225,7 @@ export type Database = {
           subarea_id: string
           total_properties: number | null
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           city?: string | null
@@ -290,6 +295,7 @@ export type Database = {
           uf: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           agent_id: string
           agent_name?: string | null
@@ -360,6 +366,7 @@ export type Database = {
           updated_at: string | null
           year: number | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           end_date: string
@@ -396,7 +403,7 @@ export type Database = {
           deposits_a1: number | null
           deposits_a2: number | null
           deposits_b: number | null
-          deposits_by_type: Json
+          deposits_by_type: NonNullable<Json>
           deposits_c: number | null
           deposits_d1: number | null
           deposits_d2: number | null
@@ -408,7 +415,7 @@ export type Database = {
           end_time: string | null
           epi_week: number | null
           epi_year: number | null
-          foci_by_type: Json
+          foci_by_type: NonNullable<Json>
           id: string
           is_retroactive: boolean
           larvae_collected: number
@@ -435,6 +442,7 @@ export type Database = {
           week_id: string | null
           work_date: string
         }
+        ComputedFields: never
         Insert: {
           agent_id: string
           blocks_completed?: number | null
@@ -446,7 +454,7 @@ export type Database = {
           deposits_a1?: number | null
           deposits_a2?: number | null
           deposits_b?: number | null
-          deposits_by_type?: Json
+          deposits_by_type?: NonNullable<Json>
           deposits_c?: number | null
           deposits_d1?: number | null
           deposits_d2?: number | null
@@ -458,7 +466,7 @@ export type Database = {
           end_time?: string | null
           epi_week?: number | null
           epi_year?: number | null
-          foci_by_type?: Json
+          foci_by_type?: NonNullable<Json>
           id?: string
           is_retroactive?: boolean
           larvae_collected?: number
@@ -496,7 +504,7 @@ export type Database = {
           deposits_a1?: number | null
           deposits_a2?: number | null
           deposits_b?: number | null
-          deposits_by_type?: Json
+          deposits_by_type?: NonNullable<Json>
           deposits_c?: number | null
           deposits_d1?: number | null
           deposits_d2?: number | null
@@ -508,7 +516,7 @@ export type Database = {
           end_time?: string | null
           epi_week?: number | null
           epi_year?: number | null
-          foci_by_type?: Json
+          foci_by_type?: NonNullable<Json>
           id?: string
           is_retroactive?: boolean
           larvae_collected?: number
@@ -572,18 +580,19 @@ export type Database = {
           alerts_count: number
           created_at: string
           id: string
-          module_scores: Json
-          report: Json
+          module_scores: NonNullable<Json>
+          report: NonNullable<Json>
           score: number
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           actions_count?: number
           alerts_count?: number
           created_at?: string
           id?: string
-          module_scores?: Json
-          report?: Json
+          module_scores?: NonNullable<Json>
+          report?: NonNullable<Json>
           score: number
           user_id?: string | null
         }
@@ -592,8 +601,8 @@ export type Database = {
           alerts_count?: number
           created_at?: string
           id?: string
-          module_scores?: Json
-          report?: Json
+          module_scores?: NonNullable<Json>
+          report?: NonNullable<Json>
           score?: number
           user_id?: string | null
         }
@@ -602,7 +611,7 @@ export type Database = {
       field_work_records: {
         Row: {
           created_at: string
-          data: Json
+          data: NonNullable<Json>
           id: string
           notes: string | null
           property_id: string | null
@@ -611,9 +620,10 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
-          data?: Json
+          data?: NonNullable<Json>
           id?: string
           notes?: string | null
           property_id?: string | null
@@ -624,7 +634,7 @@ export type Database = {
         }
         Update: {
           created_at?: string
-          data?: Json
+          data?: NonNullable<Json>
           id?: string
           notes?: string | null
           property_id?: string | null
@@ -653,6 +663,7 @@ export type Database = {
           user_id: string
           week_id: string | null
         }
+        ComputedFields: never
         Insert: {
           block_id?: string | null
           block_number: string
@@ -727,6 +738,7 @@ export type Database = {
           recorded_at: string
           visit_id: string
         }
+        ComputedFields: never
         Insert: {
           actor_id: string
           deposit_ids: string[]
@@ -775,6 +787,7 @@ export type Database = {
           version: number
           visit_id: string
         }
+        ComputedFields: never
         Insert: {
           actor_id: string
           analysis_date: string
@@ -826,6 +839,7 @@ export type Database = {
           id: string
           name: string
         }
+        ComputedFields: never
         Insert: {
           area_id: string
           id?: string
@@ -849,7 +863,7 @@ export type Database = {
       pending_records: {
         Row: {
           created_at: string
-          data: Json
+          data: NonNullable<Json>
           entity_id: string
           entity_type: string
           id: string
@@ -857,9 +871,10 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
-          data?: Json
+          data?: NonNullable<Json>
           entity_id: string
           entity_type: string
           id?: string
@@ -869,7 +884,7 @@ export type Database = {
         }
         Update: {
           created_at?: string
-          data?: Json
+          data?: NonNullable<Json>
           entity_id?: string
           entity_type?: string
           id?: string
@@ -894,6 +909,7 @@ export type Database = {
           supervisor_id: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           city?: string | null
@@ -969,6 +985,7 @@ export type Database = {
           type: Database["public"]["Enums"]["property_type"]
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           block_id?: string | null
           block_number?: string | null
@@ -1074,6 +1091,7 @@ export type Database = {
           updated_at: string
           week_id: string | null
         }
+        ComputedFields: never
         Insert: {
           agent_id: string
           attempt_count?: number
@@ -1126,6 +1144,7 @@ export type Database = {
           visit_id: string | null
           week_id: string | null
         }
+        ComputedFields: never
         Insert: {
           agent_id: string
           attempt_number?: number
@@ -1171,6 +1190,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           block_number?: string | null
           created_at?: string
@@ -1206,6 +1226,7 @@ export type Database = {
           metadata: Json | null
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           filter_type: string
@@ -1227,7 +1248,7 @@ export type Database = {
       rg_records: {
         Row: {
           created_at: string
-          data: Json
+          data: NonNullable<Json>
           description: string | null
           id: string
           status: string
@@ -1235,9 +1256,10 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
-          data?: Json
+          data?: NonNullable<Json>
           description?: string | null
           id?: string
           status?: string
@@ -1247,7 +1269,7 @@ export type Database = {
         }
         Update: {
           created_at?: string
-          data?: Json
+          data?: NonNullable<Json>
           description?: string | null
           id?: string
           status?: string
@@ -1267,6 +1289,7 @@ export type Database = {
           status: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           agent_id?: string | null
           created_at?: string | null
@@ -1309,6 +1332,7 @@ export type Database = {
           storage_path: string
           uploaded_at: string | null
         }
+        ComputedFields: never
         Insert: {
           agent_name_snapshot: string
           agent_profile_id: string
@@ -1387,6 +1411,7 @@ export type Database = {
           id: string
           name: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           name: string
@@ -1403,6 +1428,7 @@ export type Database = {
           locality_id: string
           name: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           locality_id: string
@@ -1433,6 +1459,7 @@ export type Database = {
           response_time_ms: number | null
           status: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           error_message?: string | null
@@ -1460,6 +1487,7 @@ export type Database = {
           updated_at: string | null
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           access_scope?: string
           id?: string
@@ -1488,6 +1516,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           role: Database["public"]["Enums"]["app_role"]
@@ -1512,6 +1541,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           brand?: string | null
           color?: string | null
@@ -1548,6 +1578,7 @@ export type Database = {
           type_code: string
           visit_id: string
         }
+        ComputedFields: never
         Insert: {
           description?: string | null
           focus_found?: boolean | null
@@ -1609,6 +1640,7 @@ export type Database = {
           week_number: number | null
           year: number | null
         }
+        ComputedFields: never
         Insert: {
           activity_type?: Database["public"]["Enums"]["activity_type"]
           agent_id: string
@@ -1722,6 +1754,7 @@ export type Database = {
           visit_date: string | null
           visit_id: string
         }
+        ComputedFields: never
         Insert: {
           agent_id?: string | null
           block_id?: string | null
@@ -1784,6 +1817,7 @@ export type Database = {
           week_number: number
           worked_property_count: number | null
         }
+        ComputedFields: never
         Insert: {
           abandoned_count?: number | null
           agent_id?: string | null
@@ -1886,6 +1920,7 @@ export type Database = {
           status: Database["public"]["Enums"]["week_status"]
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           cycle_id: string
@@ -1935,6 +1970,7 @@ export type Database = {
           total_visits: number | null
           year: number | null
         }
+        ComputedFields: never
         Relationships: []
       }
       cycle_coverage_summary: {
@@ -1945,6 +1981,7 @@ export type Database = {
           total_properties: number | null
           worked_properties: number | null
         }
+        ComputedFields: never
         Relationships: []
       }
       keep_alive_status: {
@@ -1957,12 +1994,16 @@ export type Database = {
           successful_pings: number | null
           total_pings: number | null
         }
+        ComputedFields: never
         Relationships: []
       }
     }
     Functions: {
       agent_integrity_check: { Args: { _fix?: boolean }; Returns: Json }
-      auto_data_audit_snapshot: { Args: never; Returns: Json }
+      auto_data_audit_snapshot: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       autoheal_agent: { Args: { _user_id: string }; Returns: string }
       calculate_daily_metrics_v2: {
         Args: { p_agent_id: string; p_cycle_id: string; p_work_date: string }
@@ -1976,7 +2017,7 @@ export type Database = {
       }
       can_supervise_user: { Args: { target_user_id: string }; Returns: boolean }
       check_and_alert_hibernation: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           action_required: string
           alert_level: string
@@ -1989,7 +2030,7 @@ export type Database = {
         Returns: undefined
       }
       check_hibernation_status: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           is_hibernated: boolean
           last_activity: string
@@ -1997,9 +2038,9 @@ export type Database = {
           recommendation: string
         }[]
       }
-      cleanup_demo_data: { Args: never; Returns: Json }
+      cleanup_demo_data: { Args: Record<PropertyKey, never>; Returns: Json }
       cleanup_old_pings: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           deleted_count: number
           message: string
@@ -2007,7 +2048,7 @@ export type Database = {
       }
       close_week: { Args: { _week_id: string }; Returns: Json }
       daily_activity_report: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           app_pings: number
           data: string
@@ -2017,7 +2058,7 @@ export type Database = {
           total_pings: number
         }[]
       }
-      data_audit_report: { Args: never; Returns: Json }
+      data_audit_report: { Args: Record<PropertyKey, never>; Returns: Json }
       dwr_write_allowed: {
         Args: { _agent_id: string; _legacy_agent_id: string }
         Returns: boolean
@@ -2058,7 +2099,7 @@ export type Database = {
         }[]
       }
       get_current_cycle: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           created_at: string
           end_date: string
@@ -2140,7 +2181,7 @@ export type Database = {
         Returns: boolean
       }
       health_check: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           database_active: boolean
           keep_alive_recorded: boolean
@@ -2213,7 +2254,10 @@ export type Database = {
           isSetofReturn: false
         }
       }
-      reconcile_rg_integrity: { Args: never; Returns: Json }
+      reconcile_rg_integrity: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       record_focus_result: {
         Args: {
           p_analysis_date: string
@@ -2240,7 +2284,7 @@ export type Database = {
           week_number: number
         }[]
       }
-      rg_integrity_check: { Args: never; Returns: Json }
+      rg_integrity_check: { Args: Record<PropertyKey, never>; Returns: Json }
       save_data_audit_snapshot: {
         Args: {
           _actions_count?: number
@@ -2281,7 +2325,7 @@ export type Database = {
         Args: { p_end: string; p_start: string; p_week: number; p_year: number }
         Returns: boolean
       }
-      sync_cycle_statuses: { Args: never; Returns: Json }
+      sync_cycle_statuses: { Args: Record<PropertyKey, never>; Returns: Json }
       validate_end_session: {
         Args: { p_agent_id: string; p_cycle_id: string; p_work_date: string }
         Returns: {
