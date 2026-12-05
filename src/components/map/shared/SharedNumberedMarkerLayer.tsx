@@ -20,6 +20,8 @@ export type NumberedPoint = {
 interface Props {
   points: NumberedPoint[];
   selectedId?: string | null;
+  /** Incrementar para localizar novamente o mesmo imóvel e abrir seu popup. */
+  focusVersion?: number;
   nextId?: string | null;
   cluster?: boolean;
   fitToPoints?: boolean;
@@ -49,17 +51,18 @@ function buildIcon(color: string, label: string | number, kind: "default" | "sel
       : kind === "next"
         ? "animation:rg-next-pulse 1.4s ease-in-out infinite;"
         : "box-shadow:0 1px 3px rgba(0,0,0,.35);";
+  const safeLabel = String(label).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   return L.divIcon({
     className: "rg-num-marker",
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
     popupAnchor: [0, -size / 2],
-    html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color};color:#fff;display:flex;align-items:center;justify-content:center;font:800 ${font}px system-ui;border:2px solid #fff;${ring}">${label}</div>`,
+    html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color};color:#fff;display:flex;align-items:center;justify-content:center;font:800 ${font}px system-ui;border:2px solid #fff;${ring}">${safeLabel}</div>`,
   });
 }
 
 export function SharedNumberedMarkerLayer({
-  points, selectedId, nextId, cluster = true, fitToPoints = true, onClick,
+  points, selectedId, focusVersion, nextId, cluster = true, fitToPoints = true, onClick,
 }: Props) {
   const map = useSharedMap();
 
@@ -90,7 +93,11 @@ export function SharedNumberedMarkerLayer({
           zIndexOffset: kind === "selected" ? 1000 : kind === "next" ? 800 : 0,
         });
         if (p.popupHtml) marker.bindPopup(p.popupHtml);
-        if (p.tooltip) marker.bindTooltip(p.tooltip, { direction: "top", offset: [0, -14] });
+        if (p.tooltip) {
+          const text = document.createElement("span");
+          text.textContent = p.tooltip;
+          marker.bindTooltip(text, { direction: "top", offset: [0, -14] });
+        }
         marker.on("click", () => {
           wantOpenRef.current = p.popupHtml ? p.id : null;
           onClick?.(p.id);
@@ -107,10 +114,10 @@ export function SharedNumberedMarkerLayer({
   useEffect(() => {
     if (!map) return;
     const id = wantOpenRef.current;
-    if (!id) return;
+    if (!id || focusVersion !== undefined) return;
     const marker = markersRef.current.get(id);
     if (marker && !marker.isPopupOpen()) marker.openPopup();
-  }, [map, points, selectedId, nextId, cluster]);
+  }, [map, points, selectedId, nextId, cluster, focusVersion]);
 
 
 
@@ -120,8 +127,13 @@ export function SharedNumberedMarkerLayer({
     const sel = points.find((p) => p.id === selectedId);
     if (!sel) return;
     const current = map.getZoom();
+    if (focusVersion !== undefined) {
+      map.setView([sel.lat, sel.lng], Math.max(current, 18), { animate: false });
+      markersRef.current.get(sel.id)?.openPopup();
+      return;
+    }
     map.setView([sel.lat, sel.lng], Math.max(current, 17), { animate: true });
-  }, [map, selectedId, points]);
+  }, [map, selectedId, points, focusVersion]);
 
   return null;
 }

@@ -2,7 +2,7 @@
 // Sem rotas, sem navegação. Apenas distribuição geográfica + sync com a lista do RG.
 // Regra: nenhum import direto de Leaflet — tudo via @/components/map/shared.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import L from "leaflet";
+import type L from "leaflet";
 import {
   SharedMap,
   SharedMapControls,
@@ -15,7 +15,8 @@ import {
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { comparePropertyOrder } from "@/lib/property-order";
-import { X, LocateFixed } from "lucide-react";
+import { hasRGLocation, missingRGLocation } from "@/lib/rg-location";
+import { X, LocateFixed, MapPin } from "lucide-react";
 
 export type RGMapProperty = {
   id: string;
@@ -70,13 +71,8 @@ export function RGOperationalMap({
     return { p, label };
   }), [ordered]);
 
-  const missingGeo = useMemo(
-    () => enriched.filter((e) => e.p.latitude == null || e.p.longitude == null),
-    [enriched],
-  );
-
   const points: NumberedPoint[] = useMemo(() => enriched
-    .filter((e) => e.p.latitude != null && e.p.longitude != null)
+    .filter((e) => hasRGLocation(e.p))
     .map(({ p, label }) => {
       const acc = p.accuracy != null ? `${Math.round(p.accuracy)} m` : "—";
       const addr = [p.street_name, p.side ? `Lado ${p.side}` : null].filter(Boolean).join(" · ");
@@ -153,7 +149,7 @@ export function RGOperationalMap({
   // se re-enquadrar (perdendo zoom/pan manual do usuário) a cada atualização
   // de GPS ou outro estado não relacionado aos pontos.
   const fitBoundsOpts = useMemo(() => ({ maxZoom: 18, padding: [32, 32] as [number, number] }), []);
-  useFitBounds(mapInst, routeLatLngs, fitBoundsOpts);
+  useFitBounds(selectedId ? null : mapInst, routeLatLngs, fitBoundsOpts);
 
   // Geolocalização — apenas sob demanda.
   const [gpsOn, setGpsOn] = useState(false);
@@ -203,25 +199,39 @@ export function RGOperationalMap({
     centeredOnceRef.current = true;
   }, [gpsOn, userPos, mapInst]);
 
-  const listRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<HTMLDivElement>(null);
+  const [focusVersion, setFocusVersion] = useState(0);
+  const selected = points.find((point) => point.id === selectedId);
+
+  // Role apenas a lista interna, sem tirar o mapa da tela.
   useEffect(() => {
-    if (!selectedId || !listRef.current) return;
-    const el = listRef.current.querySelector<HTMLElement>(`[data-prop-id="${selectedId}"]`);
-    if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const list = listRef.current;
+    const row = list?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!list || !row) return;
+    const bounds = list.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    if (rect.top < bounds.top || rect.bottom > bounds.bottom) {
+      list.scrollTop += rect.top - bounds.top - (bounds.height - rect.height) / 2;
+    }
   }, [selectedId]);
 
-  const handleSelectFromList = useCallback((id: string) => {
-    onSelect(id);
-    // Imóveis sem GPS não têm marcador no mapa (o layer filtra por lat/lng
-    // válidos), então clicar neles aqui só destacava a linha na lista — sem
-    // nenhum feedback de que "o mapa não mexeu de propósito". Isso é
-    // exatamente o bug relatado: clicar no número do imóvel parece não fazer
-    // nada quando o imóvel ainda não foi georreferenciado.
-    const clicked = enriched.find((e) => e.p.id === id)?.p;
-    if (clicked && (clicked.latitude == null || clicked.longitude == null)) {
-      toast.info(`Imóvel Nº ${clicked.number ?? "—"} ainda não tem localização GPS registrada.`);
+  // Também cobre o acesso direto pela linha do boletim e toques repetidos.
+  useEffect(() => {
+    if (!selected) return;
+    mapRef.current?.focus({ preventScroll: true });
+    mapRef.current?.scrollIntoView({ block: "start", behavior: "instant" });
+  }, [selected, focusVersion]);
+
+  function handleSelectFromList(p: RGMapProperty) {
+    if (!hasRGLocation(p)) {
+      toast.info(missingRGLocation(p.number));
+      return;
     }
-  }, [onSelect, enriched]);
+    centeredOnceRef.current = true;
+    onSelect(p.id);
+    setFocusVersion((v) => v + 1);
+  }
 
   const handleSelectFromMap = useCallback((id: string) => {
     onSelect(id);
@@ -275,19 +285,20 @@ export function RGOperationalMap({
           Imóveis ({geoCount}/{ordered.length} no mapa)
         </div>
 
-        <div ref={listRef} className="mt-1 flex-1 min-h-0 overflow-auto rounded-md border border-slate-100">
+        <div ref={listRef} className="mt-1 max-h-[42dvh] md:max-h-none md:flex-1 min-h-0 overflow-auto rounded-md border border-slate-100">
           {enriched.length === 0 ? (
             <div className="p-4 text-center text-xs text-slate-400">Sem imóveis.</div>
           ) : (
             <ul>
               {enriched.map(({ p, label }) => {
                 const isSel = p.id === selectedId;
-                const hasGeo = p.latitude != null && p.longitude != null;
+                const hasGeo = hasRGLocation(p);
                 return (
                   <li key={p.id} data-prop-id={p.id}>
                     <button
                       type="button"
-                      onClick={() => handleSelectFromList(p.id)}
+                      aria-pressed={isSel}
+                      onClick={() => handleSelectFromList(p)}
                       className={cn(
                         "w-full flex items-center gap-2 px-2 py-1.5 text-left text-xs border-b border-slate-100 transition",
                         isSel ? "bg-blue-50" : "hover:bg-slate-50",
@@ -307,9 +318,14 @@ export function RGOperationalMap({
                         </span>
                         <span className="block text-[10px] text-slate-500 truncate">
                           {p.street_name || "Endereço não informado"}
-                          {!hasGeo && " · sem GPS"}
+
                         </span>
                       </span>
+                      {hasGeo ? (
+                        <span className="flex shrink-0 items-center gap-1 font-semibold text-blue-700">
+                          <MapPin className="h-4 w-4" /> Ver no mapa
+                        </span>
+                      ) : <span className="shrink-0 font-semibold text-amber-800">Sem GPS</span>}
                     </button>
                   </li>
                 );
@@ -318,31 +334,22 @@ export function RGOperationalMap({
           )}
         </div>
 
-        {missingGeo.length > 0 && (
-          <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2">
-            <div className="text-[10px] font-bold uppercase tracking-widest text-amber-800">
-              Imóveis sem georreferenciamento ({missingGeo.length})
-            </div>
-            <ul className="mt-1 max-h-28 overflow-auto">
-              {missingGeo.map(({ p }) => (
-                <li key={p.id}>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectFromList(p.id)}
-                    className="w-full text-left text-[11px] px-1 py-0.5 rounded hover:bg-amber-100 text-amber-900 truncate"
-                  >
-                    Nº {p.number} — {p.street_name || "—"}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
       </aside>
 
-      <div className="min-h-0">
+      <div ref={mapRef} tabIndex={-1} aria-label="Mapa dos imóveis" role="region"
+        className="min-h-0 min-w-0 scroll-mt-14">
+        <div className="mb-1 flex items-center justify-between gap-2 text-xs">
+          <strong className="truncate" aria-live="polite">{selected?.tooltip ?? "Mapa do quarteirão"}</strong>
+          <button type="button" className="shrink-0 rounded border px-3 py-2 font-semibold text-blue-700 md:hidden"
+            onClick={() => {
+              const row = listRef.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
+                ?? listRef.current?.querySelector("button");
+              row?.focus({ preventScroll: true });
+              row?.scrollIntoView({ block: "center" });
+            }}>Voltar à lista</button>
+        </div>
         <SharedMap
-          height="78vh"
+          height="min(78dvh, max(300px, calc(100dvh - 145px)))"
           isEmpty={ordered.length === 0 || geoCount === 0}
           emptyVariant={ordered.length === 0 ? "no-data" : "no-geo"}
           legend="none"
@@ -363,6 +370,8 @@ export function RGOperationalMap({
             points={points}
             selectedId={selectedId}
             cluster={false}
+            fitToPoints={false}
+            focusVersion={focusVersion}
             onClick={handleSelectFromMap}
           />
 
@@ -402,7 +411,7 @@ function MapLegend() {
         <span className="inline-block h-2.5 w-2.5 rounded-full bg-blue-600" />
         Imóvel georreferenciado
       </span>
-      <span>Imóveis sem coordenadas aparecem na lista ao lado.</span>
+      <span>Imóveis sem GPS aparecem apenas na lista.</span>
     </div>
   );
 }
