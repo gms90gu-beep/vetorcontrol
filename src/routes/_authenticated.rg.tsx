@@ -24,11 +24,11 @@ import {
   Loader2,
   FileText,
 } from "lucide-react";
-import { generateRGPDF } from "@/lib/pdf-generator";
+import { downloadRG } from "@/lib/rg-document";
+import { listRemoteOrCache, getLocal } from "@/lib/offline/repos";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { format } from "date-fns";
 import {
   Dialog,
   DialogContent,
@@ -129,13 +129,6 @@ type RGUIDiagnostics = Record<string, {
     block_number: string | null;
   };
 }>;
-
-function safeFormatDate(value: unknown, pattern: string, fallback = "—") {
-  if (typeof value !== "string" && typeof value !== "number" && !(value instanceof Date)) return fallback;
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return fallback;
-  return format(date, pattern);
-}
 
 function pickFirst(...vals: any[]): any {
   for (const v of vals) {
@@ -645,73 +638,22 @@ function RGPage() {
     setPdfBusy(b.id);
     const tid = toast.loading("Gerando PDF...");
     try {
-      // Load properties linked to this boletim.
-      const { data: props } = await supabase
-        .from("properties")
-        .select("id, number, complement, type, street_name, side, sequence, inhabitants, status, observations")
-        .eq("boletim_id", b.id)
-        .order("sequence", { ascending: true });
-
-      console.log("[RG PDF] Imóveis retornados:", props?.length || 0);
-
-      if (!props || props.length === 0) {
-        toast.error("Este boletim não possui imóveis vinculados.", { id: tid });
-        return;
-      }
-
-      const stats = props.reduce(
-        (acc: any, p: any) => {
-          const t = (p.type || "").toLowerCase();
-          if (t === "residence" || t === "residential") acc.R++;
-          else if (t === "commerce" || t === "commercial") acc.C++;
-          else if (t === "vacant_lot") acc.TB++;
-          else if (t === "strategic_point") acc.PE++;
-          else acc.O++;
-          acc.total++;
-          acc.hab += p.inhabitants || 0;
-          return acc;
-        },
-        { R: 0, C: 0, TB: 0, PE: 0, O: 0, total: 0, hab: 0 },
-      );
-
-      const blockLabel = b.block_number || "SN";
-
-      // Hybrid location from block (if any)
-      let blockLoc: { address?: string | null; neighborhood?: string | null; latitude?: number | null; longitude?: number | null; location_source?: "gps" | "manual" | null } = {};
-      if (b.block_id) {
-        const { data: blk } = await supabase
-          .from("blocks")
-          .select("address, neighborhood, latitude, longitude, location_source")
-          .eq("id", b.block_id)
-          .maybeSingle();
-        if (blk) blockLoc = blk as any;
-      }
-
-      const doc = await generateRGPDF(
-        props as any,
-        {
-          municipality: b.municipality || agentDefaults.municipality || "",
-          name: b.agent_name || agentDefaults.name || "",
-          registrationId: agentDefaults.registration_id || "MAT-0000",
-          cycle: "",
-          week: "",
-          block: blockLabel,
-          street: b.locality || (props[0] as any)?.street_name || "",
-          address: blockLoc.address ?? null,
-          neighborhood: blockLoc.neighborhood ?? null,
-          latitude: blockLoc.latitude ?? null,
-          longitude: blockLoc.longitude ?? null,
-          locationSource: blockLoc.location_source ?? null,
-        },
-        {
-          total: stats.total, residences: stats.R, commerce: stats.C,
-          lots: stats.TB, strategicPoints: stats.PE, others: stats.O, inhabitants: stats.hab,
-        },
-        { type: "block", value: blockLabel },
-      );
-
-      const fileName = `RG_QTR_${blockLabel}_${(b.municipality || "").toUpperCase()}_${safeFormatDate(b.created_at, "yyyyMMdd", "sem_data")}.pdf`;
-      doc.save(fileName);
+      const {data:{user}} = await safeGetUser();
+      if (!user || user.id !== b.agent_id) throw new Error("Confira a conta do boletim.");
+      const [boletim] = await listRemoteOrCache<any>({
+        name: "boletins_rg",
+        remote: () => supabase.from("boletins_rg").select("*").eq("id",b.id).eq("agent_id",user.id) as any,
+        filter: row => row.id === b.id && row.agent_id === user.id,
+      });
+      if (!boletim) throw new Error("Boletim indisponível para esta conta.");
+      const props = await listRemoteOrCache<any>({
+        name: "properties",
+        remote: () => supabase.from("properties").select("id, street_name, side, number, sequence, complement, type, inhabitants, latitude, longitude, boletim_id").eq("boletim_id",b.id).order("sequence") as any,
+        filter: row => row.boletim_id === b.id,
+      });
+      if (!props.length) throw new Error("Nenhum imóvel disponível neste boletim.");
+      const block = !boletim.block_number && boletim.block_id ? await getLocal<any>("blocks",boletim.block_id) : null;
+      downloadRG({...boletim,block_number:boletim.block_number || boletim.quarteirao || block?.number || b.block_number},props);
       toast.success("PDF gerado.", { id: tid });
     } catch (e: any) {
       console.error("[RG PDF] erro", e);
