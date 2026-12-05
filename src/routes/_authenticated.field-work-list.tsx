@@ -1,3 +1,4 @@
+import { readVisitSessions } from "@/lib/offline/visit-sessions";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { blockManagersGuard } from "@/lib/role-guards";
 import { resolveCycleWeek, getEpiWeek } from "@/lib/cycle-week";
@@ -162,7 +163,7 @@ function FieldWorkListPage() {
       // property.$propertyId.tsx) e só depois decide qual é a "ativa":
       // prioriza a jornada de amanhã; depois a de hoje; na ausência delas,
       // aceita uma retroativa aberta.
-      const sessions = await listRemoteOrCache<any>({
+      const sessions = await readVisitSessions(user.id, {
         name: "field_work_sessions",
         remote: () =>
           supabase
@@ -1442,7 +1443,7 @@ function FieldWorkListPage() {
                       return;
                     }
                     setIsModalOpen(false);
-                    navigate({ to: `/property/${selectedProperty?.id}` });
+                    navigate({ to: "/property/$propertyId", params: { propertyId: selectedProperty.id }, search: { sessionId: activeSession?.id } });
                   }}
                   disabled={isLocked}
                 >

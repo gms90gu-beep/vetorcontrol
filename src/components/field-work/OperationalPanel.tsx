@@ -407,7 +407,7 @@ export function OperationalPanel({ session, onCloseSessionRoute }: Props) {
 
   const goToProperty = useCallback((id: string) => {
     try { sessionStorage.setItem(scrollKey, String(scrollRef.current?.scrollTop ?? 0)); } catch {}
-    navigate({ to: `/property/${id}` });
+    navigate({ to: "/property/$propertyId", params: { propertyId: id }, search: { sessionId: session.id } });
   }, [navigate, scrollKey]);
 
   // ── Virtualização ──────────────────────────────────────────────
@@ -656,6 +656,7 @@ export function OperationalPanel({ session, onCloseSessionRoute }: Props) {
       </div>
 
       <BlockOperationalMap
+        sessionId={session.id}
         open={mapOpen}
         onOpenChange={setMapOpen}
         blockNumber={session?.block_number}

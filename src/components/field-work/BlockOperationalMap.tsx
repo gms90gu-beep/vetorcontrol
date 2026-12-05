@@ -52,6 +52,7 @@ const LEGEND = [
 interface Props {
   open: boolean;
   onOpenChange: (v: boolean) => void;
+  sessionId: string;
   blockNumber?: string | null;
   properties: Property[];
   visits: Visit[];
@@ -71,7 +72,7 @@ function classify(p: Property, v?: Visit): { status: MarkerStatus; label: string
 }
 
 export function BlockOperationalMap({
-  open, onOpenChange, blockNumber, properties, visits, loading,
+  open, onOpenChange, sessionId, blockNumber, properties, visits, loading,
 }: Props) {
   const navigate = useNavigate();
   const [filter, setFilter] = useState<FilterKey>("all");
@@ -120,7 +121,7 @@ export function BlockOperationalMap({
             <div style="margin-bottom:6px"><span style="color:${MARKER_COLORS[cls.status]}">●</span> ${cls.label}</div>
             ${workedDate ? `<div style="color:#059669;margin-bottom:6px;font-weight:700">Trabalhado em ${workedDate}</div>` : ""}
             <div style="display:flex;gap:6px;margin-top:6px">
-              <a href="/property/${p.id}" style="flex:1;text-align:center;background:#0f172a;color:#fff;padding:6px 8px;border-radius:6px;text-decoration:none;font-weight:700">Abrir Visita</a>
+              <a href="/property/${p.id}?sessionId=${encodeURIComponent(sessionId)}" style="flex:1;text-align:center;background:#0f172a;color:#fff;padding:6px 8px;border-radius:6px;text-decoration:none;font-weight:700">Abrir Visita</a>
               <a href="${nav}" target="_blank" rel="noopener" style="flex:1;text-align:center;background:#3b82f6;color:#fff;padding:6px 8px;border-radius:6px;text-decoration:none;font-weight:700">🧭 Navegar</a>
             </div>
           </div>
@@ -134,13 +135,13 @@ export function BlockOperationalMap({
           tooltip: `Nº ${p.number ?? "—"}`,
         };
       });
-  }, [filteredProps, lastVisitByProp]);
+  }, [filteredProps, lastVisitByProp, sessionId]);
 
   const geoCount = properties.filter((p) => p.latitude != null && p.longitude != null).length;
 
   const handleClick = (pt: { id: string }) => {
     onOpenChange(false);
-    navigate({ to: `/property/${pt.id}` });
+    navigate({ to: "/property/$propertyId", params: { propertyId: pt.id }, search: { sessionId } });
   };
 
   return (
