@@ -35,3 +35,24 @@ it("repete o cabeçalho em folhas adicionais para endereços extensos", () => {
   expect(content.match(/Rua Comprida/g)).toHaveLength(40);
   expect(content.match(/Assinatura do Supervisor/g)).toHaveLength(1);
 });
+
+it("mantém cabeçalhos e fechamentos separados no PDF de vários RGs", () => {
+  const rows = Array.from({ length: 41 }, (_, i) => ({
+    id: String(i),
+    number: String(i),
+    type: "R",
+    street_name: "Rua Um",
+  })) as Property[];
+  const first = buildRGDocument({ block_number: "11", locality: "ALFA" } as Boletim, rows);
+  const doc = buildRGDocument(
+    { block_number: "12", locality: "BETA" } as Boletim,
+    rows.slice(0, 1),
+    first,
+  );
+  expect(doc.getNumberOfPages()).toBe(3);
+  const text = doc.output();
+  expect(text.match(/FA-D-05/g)).toHaveLength(2);
+  expect(text.match(/ALFA/g)).toHaveLength(2);
+  expect(text.match(/BETA/g)).toHaveLength(1);
+  expect(text.match(/Rua Um/g)).toHaveLength(42);
+});

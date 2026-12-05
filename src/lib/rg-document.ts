@@ -56,8 +56,9 @@ export function tipoCodigo(t: string): "R" | "C" | "TB" | "PE" | "O" {
   return "O";
 }
 
-export function buildRGDocument(boletim: Boletim, rows: Property[]) {
-  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+export function buildRGDocument(boletim: Boletim, rows: Property[], previous?: jsPDF) {
+  const offset = previous?.getNumberOfPages() ?? 0;
+  const doc = previous ? previous.addPage() : new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
   const imoveis = [...rows].sort(comparePropertyOrder);
   const counts = { R: 0, C: 0, TB: 0, PE: 0, O: 0 };
@@ -174,9 +175,9 @@ export function buildRGDocument(boletim: Boletim, rows: Property[]) {
   );
   doc.text("FA-D-05", pageWidth - 15, sigY + 12, { align: "right" });
 
-  const pages = doc.getNumberOfPages();
+  const pages = doc.getNumberOfPages() - offset;
   for (let idx = 0; idx < pages; idx++) {
-    doc.setPage(idx + 1);
+    doc.setPage(offset + idx + 1);
     doc.setDrawColor(0);
     doc.setLineWidth(0.1);
     doc.setTextColor(0);

@@ -17,7 +17,10 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { BlockOperationalMap } from "./BlockOperationalMap";
 import { supabase } from "@/integrations/supabase/client";
-import { listLocal, listRemoteOrCache } from "@/lib/offline/repos";
+import { toast } from "sonner";
+import { db } from "@/lib/offline/db";
+import { flushMutations } from "@/lib/offline/sync";
+import { listLocal, listRemoteOrCache, updateOffline } from "@/lib/offline/repos";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { format } from "date-fns";
@@ -386,6 +389,37 @@ export function OperationalPanel({ session, onCloseSessionRoute }: Props) {
     [properties, lastVisitByProp],
   );
 
+  const changing = useRef(false);
+  async function leaveBlock(status:"paused"|"closed") {
+    if (changing.current || !session?.id) return;
+    if (status === "closed" && (!properties.length || pendingList.length)) {
+      toast.error("Confira os imóveis pendentes antes de encerrar.");
+      return;
+    }
+    changing.current = true;
+    try {
+      const store = db;
+      if (store.owner !== session.user_id) throw new Error("Conta diferente da jornada.");
+      await store.transaction("rw",store.field_work_sessions,store.mutations,async()=>{
+        await updateOffline("field_work_sessions",session.id,{status,updated_at:new Date().toISOString()});
+      });
+      if (online) await flushMutations();
+      const queued = await store.mutations.where("table").equals("field_work_sessions")
+        .filter(m => (m.pk ?? m.payload.id) === session.id).toArray();
+      if (queued.some(m=>m.status==="error")) {
+        toast.error("Alteração pendente. Confira a sincronização antes de trocar de quarteirão.");
+        return;
+      }
+      toast.info((status==="paused"?"Jornada pausada":"Quarteirão encerrado")+
+        (queued.length?" neste aparelho. Sincronização pendente.":"."));
+      setShowEndBlockConfirm(false);
+      if (onCloseSessionRoute) onCloseSessionRoute();
+      else navigate({to:"/field-work-list",search:{restore:undefined,ts:undefined}});
+    } catch {
+      toast.error("Não foi possível confirmar a alteração. Confira a sincronização.");
+    } finally { changing.current=false; }
+  }
+
   // ── Scroll restore ──────────────────────────────────────────────
   useEffect(() => {
     if (!properties.length) return;
@@ -639,18 +673,12 @@ export function OperationalPanel({ session, onCloseSessionRoute }: Props) {
           }} />
           <BottomAction 
             Icon={CheckCircle2} 
-            label="Finalizar" 
-            primary 
+            label={pendingList.length || !properties.length ? "Pausar" : "Finalizar"}
+            primary
             onClick={() => {
-              // 🆕 Se há propriedades pendentes, é última?
-              if (pendingList.length === 0) {
-                // Última propriedade! Mostrar confirmação
-                setShowEndBlockConfirm(true);
-              } else {
-                // Ainda há propriedades, fechar normalmente
-                onCloseSessionRoute ? onCloseSessionRoute() : navigate({ to: "/field-work-list", search: { restore: undefined, ts: undefined } });
-              }
-            }} 
+              if (properties.length && !pendingList.length) setShowEndBlockConfirm(true);
+              else if (window.confirm("Pausar esta jornada e manter as visitas registradas?")) void leaveBlock("paused");
+            }}
           />
         </div>
       </div>
@@ -703,10 +731,7 @@ export function OperationalPanel({ session, onCloseSessionRoute }: Props) {
                 Cancelar
               </Button>
               <Button
-                onClick={() => {
-                  setShowEndBlockConfirm(false);
-                  onCloseSessionRoute ? onCloseSessionRoute() : navigate({ to: "/field-work-list", search: { restore: undefined, ts: undefined } });
-                }}
+                onClick={() => void leaveBlock("closed")}
                 className="flex-1 bg-amber-600 hover:bg-amber-700"
               >
                 ✓ Encerrar Quarteirão

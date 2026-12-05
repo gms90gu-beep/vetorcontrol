@@ -1,3 +1,4 @@
+import {otherJourney} from "@/lib/field-checks";
 import { compareBlockNumbers } from "@/lib/block-order";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { blockManagersGuard } from "@/lib/role-guards";
@@ -670,6 +671,18 @@ function FieldWorkPage() {
 
   const canStart = !!(date && selectedBlockId && autoCycle && autoWeek && !computing);
 
+  async function activeElsewhere(owner:string,day:string,block:string) {
+    const rows=await readVisitSessions(owner,{
+      name:"field_work_sessions",
+      remote:()=>supabase.from("field_work_sessions").select("*").eq("user_id",owner).eq("session_date",day).eq("status","in_progress") as any,
+      filter:r=>r.user_id===owner && r.session_date===day && r.status==="in_progress",
+    });
+    const other=otherJourney(rows,owner,day,block);
+    if (!other) return false;
+    toast.info("Jornada ativa no quarteirão "+other.block_number+". Pause ou encerre antes de trocar.",{action:{label:"Retomar",onClick:()=>{setOpenSession(other);setOpenSessionModal(true);}}});
+    return true;
+  }
+
   async function handleStart() {
     if (!userId) return;
     if (!selectedBlock?.id) { toast.error("Selecione o quarteirão."); return; }
@@ -777,6 +790,7 @@ function FieldWorkPage() {
       }
 
 
+      if(await activeElsewhere(userId,sessionDateStr,selectedBlock.id))return;
       // Se estiver offline, a sessão só é iniciada quando o quarteirão
       // estiver no cache. Sem os imóveis locais, o agente poderia abrir uma
       // jornada sem conseguir navegar nem registrar o contexto correto.
@@ -1095,6 +1109,7 @@ function FieldWorkPage() {
           if (wasPaused) {
             const keptDate = s.session_date || getOperationalDate();
             try {
+              if(!userId || await activeElsewhere(userId,keptDate,(s as any).block_id))return;
               await updateOffline("field_work_sessions", s.id, {
                 status: "in_progress",
                 updated_at: new Date().toISOString(),

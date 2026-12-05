@@ -24,7 +24,8 @@ import {
   Loader2,
   FileText,
 } from "lucide-react";
-import { downloadRG } from "@/lib/rg-document";
+import { RGReview } from "@/components/rg/RGReview";
+import { buildRGDocument, downloadRG } from "@/lib/rg-document";
 import { listRemoteOrCache, getLocal } from "@/lib/offline/repos";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -179,6 +180,7 @@ function RGPage() {
 
   const [boletins, setBoletins] = useState<BoletimRow[]>([]);
   const [uiDiagnostics, setUiDiagnostics] = useState<RGUIDiagnostics>({});
+  const [reviewRevision,refreshCounts] = useState(0);
   const [propertyCounts, setPropertyCounts] = useState<Map<string, number>>(() => new Map());
 
   const loading = rgLoading;
@@ -359,15 +361,13 @@ function RGPage() {
     (async () => {
       try {
         const ids = boletinsKey.split(",");
-        const { data: props } = await supabase
-          .from("properties")
-          .select("boletim_id")
-          .in("boletim_id", ids);
-        if (cancelled || !props) return;
         const counts = new Map<string, number>();
-        for (const p of props as any[]) {
-          if (!p.boletim_id) continue;
-          counts.set(p.boletim_id, (counts.get(p.boletim_id) ?? 0) + 1);
+        for (let from=0; ; from+=500) {
+          const {data:props,error}=await supabase.from("properties").select("id,boletim_id")
+            .in("boletim_id",ids).order("id").range(from,from+499);
+          if(cancelled||error||!props)return;
+          for(const p of props) if(p.boletim_id) counts.set(p.boletim_id,(counts.get(p.boletim_id)??0)+1);
+          if(props.length<500)break;
         }
         setPropertyCounts(counts);
         console.log("[RG_COUNTS_LOADED]", Object.fromEntries(counts));
@@ -376,7 +376,7 @@ function RGPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [boletinsKey]);
+  }, [boletinsKey,reviewRevision]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -457,6 +457,14 @@ function RGPage() {
       }
       console.log("[RG_RECONCILE_BLOCK]", { blockId, blockNumber: payload.block_number, locality });
 
+      const {data:prior,error:lookupError}=await supabase.from("boletins_rg").select("id").eq("agent_id",user.id).eq("block_id",blockId).limit(2);
+      if(lookupError)throw lookupError;
+      if(prior?.length){
+        setShowNew(false);
+        void refreshRGRecords();
+        toast.info("Já existe boletim neste quarteirão. Confira o cadastro existente.",prior.length===1?{action:{label:"Ver",onClick:()=>navigate({to:"/rg/boletim/$id",params:{id:prior[0].id}})}}:{});
+        return;
+      }
       // 3) Criar boletim já com block_id
       const insert = {
         agent_id: user.id,
@@ -633,11 +641,7 @@ function RGPage() {
       .finally(() => setEditBusy(null));
   }
 
-  async function handlePDF(b: BoletimRow) {
-    console.log("[RG PDF] Boletim selecionado:", b.id, b);
-    setPdfBusy(b.id);
-    const tid = toast.loading("Gerando PDF...");
-    try {
+  async function loadPDF(b:BoletimRow) {
       const {data:{user}} = await safeGetUser();
       if (!user || user.id !== b.agent_id) throw new Error("Confira a conta do boletim.");
       const [boletim] = await listRemoteOrCache<any>({
@@ -648,12 +652,46 @@ function RGPage() {
       if (!boletim) throw new Error("Boletim indisponível para esta conta.");
       const props = await listRemoteOrCache<any>({
         name: "properties",
-        remote: () => supabase.from("properties").select("id, street_name, side, number, sequence, complement, type, inhabitants, latitude, longitude, boletim_id").eq("boletim_id",b.id).order("sequence") as any,
+        remote: async () => {
+          const all:any[]=[];
+          for(let from=0;;from+=500) {
+            const {data,error}=await supabase.from("properties")
+              .select("id, street_name, side, number, sequence, complement, type, inhabitants, latitude, longitude, boletim_id")
+              .eq("boletim_id",b.id).order("id").range(from,from+499);
+            if(error)throw error;
+            all.push(...data);
+            if(data.length<500)return {data:all,error:null};
+          }
+        },
         filter: row => row.boletim_id === b.id,
       });
-      if (!props.length) throw new Error("Nenhum imóvel disponível neste boletim.");
+      if (!props.length) throw new Error("Nenhum imóvel disponível no boletim selecionado. Retire boletins vazios da seleção.");
       const block = !boletim.block_number && boletim.block_id ? await getLocal<any>("blocks",boletim.block_id) : null;
-      downloadRG({...boletim,block_number:boletim.block_number || boletim.quarteirao || block?.number || b.block_number},props);
+      return {header:{...boletim,block_number:boletim.block_number || boletim.quarteirao || block?.number || b.block_number},props};
+  }
+  async function batchPDF(ids:string[]) {
+    if (pdfBusy || ids.length<2) return;
+    setPdfBusy("batch");
+    try {
+      let doc: ReturnType<typeof buildRGDocument> | undefined;
+      for (const id of ids) {
+        const row=boletins.find(b=>b.id===id);
+        if(!row) throw new Error("Confira os boletins selecionados.");
+        const {header,props}=await loadPDF(row);
+        doc=buildRGDocument(header,props,doc);
+      }
+      doc?.save("Boletins_RG.pdf");
+    } catch(e:any) { toast.error(e.message || "Falha ao gerar PDF."); }
+    finally { setPdfBusy(null); }
+  }
+
+  async function handlePDF(b: BoletimRow) {
+    console.log("[RG PDF] Boletim selecionado:", b.id, b);
+    setPdfBusy(b.id);
+    const tid = toast.loading("Gerando PDF...");
+    try {
+      const {header,props}=await loadPDF(b);
+      downloadRG(header,props);
       toast.success("PDF gerado.", { id: tid });
     } catch (e: any) {
       console.error("[RG PDF] erro", e);
@@ -709,6 +747,7 @@ function RGPage() {
 
 
 
+        {userId && <RGReview key={userId} user={userId} records={boletins} refresh={()=>{refreshCounts(n=>n+1);void refreshRGRecords();}} batch={batchPDF} busy={!!pdfBusy}/>}
         {boletins.length > 0 && (
           <RgLocalityFilter boletins={boletins} value={selectedLocality} onChange={setSelectedLocality} />
         )}
@@ -840,7 +879,7 @@ function BoletimCardList({ boletins, pdfBusy, viewBusy, editBusy, deleteBusy, em
           key={b.id}
           b={b}
           diagnostic={uiDiagnostics?.[b.id]}
-          pdfBusy={pdfBusy === b.id}
+          pdfBusy={pdfBusy === b.id || pdfBusy==="batch"}
           viewBusy={viewBusy === b.id}
           editBusy={editBusy === b.id}
           deleteBusy={deleteBusy === b.id}

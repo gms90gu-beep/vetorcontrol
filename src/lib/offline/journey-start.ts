@@ -10,6 +10,7 @@ type Journey = { user_id: string; block_id: string; session_date: string; status
 
 export function journeyFailure(m: Mutation) {
   const detail = m.lastError ?? "";
+  if (/jornada já ativa/i.test(detail)) return "Jornada já ativa nesta data. Pause ou encerre a anterior antes de trocar de quarteirão.";
   if (/quarteirão.*(outro agente|vínculo)/i.test(detail))
     return "Quarteirão sem vínculo confirmado. Confira o boletim RG e reprocesse a fila em Sincronização.";
   if (detail === conflictMessage) return detail;
@@ -20,6 +21,10 @@ export function journeyFailure(m: Mutation) {
 export async function reserveJourney(input: Journey) {
   return db.transaction("rw", db.mutations, db.field_work_sessions, async () => {
     const queue = await db.mutations.where("table").equals(table).toArray();
+    if(queue.some(m=>m.op==="insert" && m.status!=="error" && m.payload.user_id===input.user_id &&
+      m.payload.session_date===input.session_date && m.payload.block_id!==input.block_id &&
+      m.payload.status==="in_progress" && !queue.some(u=>u.pk===m.payload.id && u.op==="update" && ["paused","closed","completed"].includes(u.payload.status))))
+      throw new Error("Jornada já ativa nesta data. Pause ou encerre a jornada anterior.");
     const pending = queue.filter(m => m.op === "insert" && m.payload.user_id === input.user_id &&
       m.payload.block_id === input.block_id && m.payload.session_date === input.session_date);
     if (pending.length > 1) throw new Error(conflictMessage);
