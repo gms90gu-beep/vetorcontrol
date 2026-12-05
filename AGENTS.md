@@ -1,5 +1,7 @@
 # Architecture rules
 
+- Property RLS derives linked ownership from the bulletin and checks owner/block coherence on writes; unlinked properties use can_supervise_user, because a forged property user_id must not bypass bulletin scope.
+
 - Bulletin archive failures are wrapped with operation and safe error codes, never raw backend payloads, because database errors may be plain objects containing sensitive details.
 
 - Daily production records use `profiles.id` in `agent_id`, the matching `agents.id` in `legacy_agent_id`, and `(agent_id, work_date)` as the canonical conflict key, because reports and RLS are profile-scoped.
