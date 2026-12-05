@@ -19,6 +19,7 @@ import {
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { downloadRG, tipoCodigo, type Boletim, type Property } from "@/lib/rg-document";
+import { hasRGLocation, missingRGLocation } from "@/lib/rg-location";
 import { RGOperationalMap } from "@/components/rg/RGOperationalMap";
 import { GeorefButton } from "@/components/property/GeorefButton";
 
@@ -223,8 +224,8 @@ function BoletimView() {
 
   const imoveisFiltrados = useMemo(() => {
     if (geoFilter === "all") return imoveis;
-    if (geoFilter === "geo") return imoveis.filter((p) => p.latitude != null && p.longitude != null);
-    return imoveis.filter((p) => p.latitude == null || p.longitude == null);
+    if (geoFilter === "geo") return imoveis.filter((p) => hasRGLocation(p));
+    return imoveis.filter((p) => !hasRGLocation(p));
   }, [imoveis, geoFilter]);
 
   const totalFolhas = Math.max(1, Math.ceil(imoveisFiltrados.length / LINHAS_POR_FOLHA));
@@ -257,7 +258,7 @@ function BoletimView() {
 
   const gpsStats = useMemo(() => {
     const total = imoveis.length;
-    const geo = imoveis.filter((p) => p.latitude != null && p.longitude != null).length;
+    const geo = imoveis.filter((p) => hasRGLocation(p)).length;
     const pendentes = total - geo;
     const cobertura = total > 0 ? (geo / total) * 100 : 0;
     return { total, geo, pendentes, cobertura };
@@ -440,7 +441,7 @@ function BoletimView() {
             variant={mapOpen ? "default" : "outline"}
             size="sm"
             className="h-9 gap-1.5 px-2.5 text-xs"
-            onClick={() => setMapOpen((v) => !v)}
+            onClick={() => { setSelectedPropertyId(null); setMapOpen((v) => !v); }}
             aria-label="Alternar mapa operacional"
             aria-pressed={mapOpen}
           >
@@ -499,7 +500,7 @@ function BoletimView() {
               <button
                 key={opt.key}
                 type="button"
-                onClick={() => setGeoFilter(opt.key)}
+                onClick={() => { setSelectedPropertyId(null); setGeoFilter(opt.key); }}
                 className={
                   "shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 font-semibold transition " +
                   (geoFilter === opt.key
@@ -528,7 +529,7 @@ function BoletimView() {
         <div className="mx-auto w-full max-w-7xl px-2 pt-2 sm:px-4">
           <RGOperationalMap
             blockNumber={boletim.block_number}
-            properties={imoveis}
+            properties={imoveisFiltrados}
             selectedId={selectedPropertyId}
             onSelect={setSelectedPropertyId}
             onClose={() => setMapOpen(false)}
@@ -624,16 +625,20 @@ function BoletimView() {
                         </td>
                       </tr>
                     ) : folha.map((p) => {
-                      const hasCoords = p.latitude != null && p.longitude != null;
+                      const hasCoords = hasRGLocation(p);
                       return (
                         <tr
                           key={p.id}
                           onClick={() => {
+                            if (!hasCoords) {
+                              toast.info(missingRGLocation(p.number));
+                              return;
+                            }
                             setSelectedPropertyId(p.id);
                             setMapOpen(true);
                           }}
                           className="brg-row-clickable cursor-pointer hover:bg-blue-50/70"
-                          title="Ver no mapa"
+                          title={hasCoords ? "Ver no mapa" : "Sem GPS — use Georref."}
                         >
                           <td>{p.street_name || ""}</td>
                           <td className="text-center">{p.side || ""}</td>
