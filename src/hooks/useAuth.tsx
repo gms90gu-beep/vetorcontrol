@@ -1,3 +1,4 @@
+import { bindOfflineAccount, db as offlineStore } from "@/lib/offline/db";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
@@ -143,10 +144,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isReady, setIsReady] = useState(false);
   const [isRoleLoading, setIsRoleLoading] = useState(false);
 
+  const selectAccount = useCallback((id: string | null) => {
+    if (offlineStore.owner === id) return;
+    const previous = offlineStore.owner;
+    bindOfflineAccount(id);
+    queryClient.clear();
+    if (previous && id && typeof window !== "undefined") window.location.reload();
+    const store = offlineStore;
+    if (id) void import("@/lib/offline/legacy-account")
+      .then(m => m.recoverOwnQueue(store))
+      .catch(() => console.warn("Fila anterior preservada para recuperação."))
+      .then(async () => {
+        const sync = await import("@/lib/offline/sync");
+        if (store === offlineStore) sync.bootSyncEngine();
+      });
+  }, [queryClient]);
+
   const refreshSession = useCallback(async () => {
     setIsReady(false);
     const nextAuthState = await getVerifiedAuthState();
     setSession(nextAuthState.session);
+    selectAccount(nextAuthState.user?.id ?? null);
     setUser(nextAuthState.user);
     setIsReady(true);
     return nextAuthState.session;
@@ -177,6 +195,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {}
     await clearLocalSession().catch(() => {});
     setSession(null);
+    selectAccount(null);
     setUser(null);
     setRole(null);
     setIsReady(true);
@@ -208,6 +227,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event === "INITIAL_SESSION") {
         if (nextSession) {
           setSession(nextSession);
+          selectAccount(nextUser?.id ?? null);
           setUser(nextUser);
           lastAuthUserIdRef.current = nextUserId;
           import("@/lib/auth").then((m) => m.saveSessionLocally(nextSession as any)).catch(() => {});
@@ -220,6 +240,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       setSession(nextSession);
+      selectAccount(nextUser?.id ?? null);
       setUser(nextUser);
       lastAuthUserIdRef.current = nextUserId;
       setIsReady(true);
@@ -274,6 +295,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
         setSession(nextAuthState.session);
+        selectAccount(nextAuthState.user?.id ?? null);
         setUser(nextAuthState.user);
         lastAuthUserIdRef.current = nextAuthState.user?.id ?? null;
         setIsReady(true);
@@ -333,7 +355,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [session, user, role, isReady, isRoleLoading, refreshSession, refreshRole, signOut],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider key={user?.id ?? "guest"} value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

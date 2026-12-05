@@ -31,13 +31,13 @@ export type DexieTableName =
 // o boletim ficava "vazio" offline (e sumia da busca por texto).
 // Buscamos o cache existente e fazemos merge raso: campos ausentes no
 // fetch parcial são preservados; campos presentes são atualizados.
-async function hydrate(name: DexieTableName, rows: any[]) {
+async function hydrate(name: DexieTableName, rows: any[], store: typeof db) {
   const incoming = (rows ?? []).filter((r) => r && r.id);
   if (!incoming.length) return 0;
   const ids = incoming.map((r) => r.id);
   let existingRows: (CachedRow | undefined)[] = [];
   try {
-    existingRows = await (db as any)[name].bulkGet(ids);
+    existingRows = await (store as any)[name].bulkGet(ids);
   } catch (e) {
     console.warn(`[OFFLINE] hydrate ${name} — bulkGet falhou, seguindo sem merge`, e);
   }
@@ -54,7 +54,7 @@ async function hydrate(name: DexieTableName, rows: any[]) {
     mapped.forEach((row) => console.log("[RG_DEXIE_SAVE]", row.data));
   }
   try {
-    await (db as any)[name].bulkPut(mapped);
+    await (store as any)[name].bulkPut(mapped);
     return mapped.length;
   } catch (e) {
     console.warn(`[OFFLINE] hydrate ${name} falhou`, e);
@@ -104,6 +104,7 @@ export async function listRemoteOrCache<T = any>(opts: {
   remote: () => Promise<{ data: T[] | null; error: any }>;
   filter?: (r: any) => boolean;
 }): Promise<ListResult<T>> {
+  const store = db;
   let source: DataSource = "empty";
   const arr = await safeFetch<T[]>(
     async () => {
@@ -112,7 +113,8 @@ export async function listRemoteOrCache<T = any>(opts: {
       if (error) throw error;
       const rows = (data || []) as any[];
       if (opts.name === "boletins_rg") console.log("[RG_SYNC_RECEIVED]", rows.length);
-      const written = await hydrate(opts.name, rows);
+      if (store !== db) return [];
+      const written = await hydrate(opts.name, rows, store);
       if (opts.name === "boletins_rg") console.log("[RG_SYNC_WRITTEN]", written);
       const out = (opts.filter ? rows.filter(opts.filter) : rows) as T[];
       source = out.length ? "remote" : "empty";
@@ -120,6 +122,7 @@ export async function listRemoteOrCache<T = any>(opts: {
       return out;
     },
     async () => {
+      if (store !== db) return [];
       const out = (await readCache(opts.name, opts.filter)) as T[];
       source = out.length ? "cache" : "empty";
       console.log("[DATA_SOURCE]", { table: opts.name, source, count: out.length });
@@ -127,7 +130,7 @@ export async function listRemoteOrCache<T = any>(opts: {
     },
     { label: opts.name },
   );
-  return withSource(arr, source);
+  return store === db ? withSource(arr, source) : withSource<T>([], "empty");
 }
 
 function genId() {

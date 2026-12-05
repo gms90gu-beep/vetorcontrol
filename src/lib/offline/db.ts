@@ -51,8 +51,8 @@ class VetorDB extends Dexie {
   block_progress!: Table<CachedRow, string>;
   meta!: Table<MetaRow, string>;
 
-  constructor() {
-    super("vetorcontrol-offline");
+  constructor(readonly owner: string | null = null) {
+    super("vetorcontrol-offline:" + (owner ?? "signed-out"));
     this.version(1).stores({
       mutations: "++id, table, status, createdAt",
       properties: "id, updatedAt",
@@ -85,7 +85,17 @@ class VetorDB extends Dexie {
   }
 }
 
-export const db = new VetorDB();
+export let db = new VetorDB();
+
+// Nunca reutilizar uma instância autenticada em outra conta. A base anterior
+// permanece intacta, inclusive a fila, e não recebe respostas após a troca.
+export function bindOfflineAccount(owner: string | null) {
+  if (owner === db.owner) return;
+  const previous = db;
+  previous.close();
+  db = new VetorDB(owner);
+}
+
 
 export async function enqueueMutation(m: Omit<Mutation, "id" | "createdAt" | "tries" | "status">) {
   const dedupeKey = mutationDedupeKey(m);

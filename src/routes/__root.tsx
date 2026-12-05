@@ -205,7 +205,7 @@ function RootComponent() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     // Boot da camada offline (Dexie + fila de sincronização + guarda de rede)
-    import("@/lib/offline/sync").then((m) => m.bootSyncEngine());
+    // A fila só inicia após a seleção da conta no AuthProvider.
     import("@/lib/offline/network-guard").then((m) => m.installNetworkGuard());
     // PWA: registro guardado (não roda em dev/preview/iframe)
     import("@/lib/pwa/register").then((m) => m.registerPwa());
