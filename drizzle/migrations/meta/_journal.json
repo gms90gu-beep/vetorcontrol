@@ -162,6 +162,13 @@
       "when": 1796433355554,
       "tag": "0022_isolate_properties_by_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796490671388,
+      "tag": "0023_prevent_duplicate_bulletins_and_active_sessions",
+      "breakpoints": true
     }
   ]
 }
