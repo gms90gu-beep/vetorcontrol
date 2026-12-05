@@ -85,3 +85,11 @@ it("não oferece uma jornada encerrada como ativa", async () => {
   expect(await readVisitSessions("a",read)).toHaveLength(0);
   expect(await readVisitSessions("a",{...read,includeClosed:true})).toEqual([closed]);
 });
+
+it("impede duas aberturas offline em blocos diferentes sem descartar a primeira", async()=>{
+ online(false);
+ const a=await reserveJourney({...input});
+ await expect(reserveJourney({...input,block_id:"outro"})).rejects.toThrow(/já ativa/);
+ expect(await db.mutations.count()).toBe(1);
+ expect(await db.field_work_sessions.get(a.id)).toBeDefined();
+});

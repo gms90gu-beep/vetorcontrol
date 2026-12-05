@@ -980,7 +980,7 @@ export function DailyWorkCloser({
       if (critical === 0 && warnings === 0) {
         console.log("[DAY_CLOSE_FLOW]", { etapa: "success" });
         console.log("[DAY_CLOSE_ALLOWED]", { reason: "no_issues" });
-        await handleCloseDay();
+        setShowValidation(true);
       } else if (critical > 0) {
         console.log("[DAY_CLOSE_FLOW]", { etapa: "blocked" });
         console.warn("[DAY_CLOSE_BLOCKED]", {
@@ -2948,7 +2948,7 @@ export function DailyWorkCloser({
                   <DialogDescription>
                     {hasCritical
                       ? "Existem erros que precisam ser corrigidos antes de encerrar o expediente."
-                      : "Resumo da Produção — revise os avisos abaixo e confirme o encerramento."}
+                      : "Confira a data, as visitas e a sincronização antes de confirmar."}
                   </DialogDescription>
                 </DialogHeader>
 
@@ -3082,7 +3082,7 @@ export function DailyWorkCloser({
 
                   {validation && (
                     <div className="text-xs text-muted-foreground border-t pt-2 mt-2 grid grid-cols-2 gap-1">
-                      <span className="col-span-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Informações</span>
+                      <span className="col-span-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Produção de {resolvedCloseDate?.split("-").reverse().join("/")}</span>
                       <span>Imóveis no escopo: <b>{validation.counters.propertiesInScope}</b></span>
                       <span>Visitas: <b>{validation.counters.visitsInScope}</b></span>
                       <span>Depósitos vinculados: <b>{validation.counters.depositsLinked}</b></span>
@@ -3129,10 +3129,10 @@ export function DailyWorkCloser({
                       <Button
                         variant="default"
                         onClick={handleForceClose}
-                        disabled={isLoading}
+                        disabled={isLoading || validating || !validation || hasCritical}
                         className="w-full bg-emerald-600 hover:bg-emerald-700"
                       >
-                        Encerrar Mesmo Assim
+                        {warnings.length ? "Encerrar mesmo assim" : "Confirmar encerramento"}
                       </Button>
                       <Button variant="outline" onClick={() => setShowValidation(false)} className="w-full">
                         Cancelar

@@ -1,3 +1,4 @@
+import {syncAdvice} from "@/lib/field-checks";
 import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -130,12 +131,14 @@ export function SyncStatusModal({
                         <p className="text-red-700 break-words mt-0.5">
                           {f.lastError || "Erro desconhecido"}
                         </p>
+                        <p className="mt-1 font-medium">{syncAdvice(f.lastError)}</p>
                         <p className="text-[10px] text-red-500/80 mt-1">
                           {f.tries} tentativas · {fmtDate(f.createdAt)}
                         </p>
                       </div>
                       <button
                         onClick={async () => {
+                          if (!window.confirm("Descartar este registro local? Alterações ainda não sincronizadas podem ser perdidas.")) return;
                           await discardFailedMutation(f.id);
                           toast.message("Registro descartado da fila local.");
                         }}
