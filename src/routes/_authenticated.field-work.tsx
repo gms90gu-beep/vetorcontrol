@@ -25,7 +25,9 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { safeGetUser } from "@/lib/offline/safe-auth";
-import { listRemoteOrCache, createOffline, updateOffline } from "@/lib/offline/repos";
+import { listRemoteOrCache, updateOffline } from "@/lib/offline/repos";
+import { confirmJourney, reserveJourney } from "@/lib/offline/journey-start";
+import { readVisitSessions } from "@/lib/offline/visit-sessions";
 import { isOnline } from "@/lib/offline/safe-fetch";
 import {
   Dialog,
@@ -399,7 +401,7 @@ function FieldWorkPage() {
         // sessão duplicada pro mesmo quarteirão/data ao clicar "Iniciar"
         // de novo (ver checagem em handleStart mais abaixo).
         try {
-          const pausedRows = await listRemoteOrCache<any>({
+          const pausedRows = await readVisitSessions(user.id, {
             name: "field_work_sessions",
             remote: () =>
               supabase
@@ -715,7 +717,8 @@ function FieldWorkPage() {
       // isso bloqueava indevidamente o início de jornadas novas sempre
       // que existisse qualquer sessão pausada antiga do mesmo bloco em
       // outra data (bug reportado após o fix anterior). Removido.
-      const existingRows = await listRemoteOrCache<any>({
+      const existingRows = await readVisitSessions(userId, {
+        includeClosed: true,
         name: "field_work_sessions",
         remote: () =>
           supabase
@@ -724,19 +727,21 @@ function FieldWorkPage() {
             .eq("user_id", userId)
             .eq("block_id", selectedBlock.id)
             .eq("session_date", sessionDateStr)
-            .in("status", ["in_progress", "paused"])
             .order("created_at", { ascending: false }) as any,
         filter: (r) =>
           r.user_id === userId &&
           r.block_id === selectedBlock.id &&
-          r.session_date === sessionDateStr &&
-          ["in_progress", "paused"].includes(r.status),
+          r.session_date === sessionDateStr,
       });
       const existing = (existingRows ?? [])
         .slice()
         .sort((a: any, b: any) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))[0] ?? null;
 
       if (existing) {
+        if (!["in_progress", "paused"].includes(existing.status)) {
+          toast.info("Já existe uma jornada encerrada neste quarteirão e data. Confira a Data da Produção.");
+          return;
+        }
         console.log("[SESSION_FOUND]", { id: existing.id, status: (existing as any).status });
         if ((existing as any).status === "paused") {
           console.log("[JOURNEY_DUPLICATE_BLOCKED]", {
@@ -810,14 +815,11 @@ function FieldWorkPage() {
         updated_at: nowIso,
       };
       console.log("[SESSION_CREATE]", payload);
-      const saved = await createOffline("field_work_sessions", payload);
-      console.log("[SESSION_CREATED]", { id: saved?.id });
+      const saved = await reserveJourney(payload);
+      const confirmed = await confirmJourney(saved);
       try { (window as any).__vcSetJourneyActive?.(true); } catch {}
-      toast.success(
-        isOnline()
-          ? "Jornada iniciada com sucesso."
-          : "Jornada iniciada localmente. Será sincronizada quando houver conexão.",
-      );
+      if (confirmed) toast.success("Jornada confirmada pelo servidor.");
+      else toast.info("Jornada salva neste aparelho. Sincronização pendente.");
       setActiveSession(saved);
     } catch (e: any) {
       console.error("[SESSION_CREATE_ERR]", e);
@@ -1110,9 +1112,17 @@ function FieldWorkPage() {
               });
             } catch (e) {
               console.warn("[JOURNEY_RESUMED_ERR]", e);
+              toast.error("Não foi possível retomar a jornada no aparelho.");
+              return;
             }
           }
-          await autoRecoverSession(s.id);
+          try {
+            if (await confirmJourney(resumed as any)) await autoRecoverSession(s.id);
+            else toast.info("Jornada local. Sincronização pendente.");
+          } catch (e: any) {
+            toast.error(e.message || "Confira a sincronização da jornada.");
+            return;
+          }
           try { (window as any).__vcSetJourneyActive?.(true); } catch {}
           setActiveSession(resumed);
         }}

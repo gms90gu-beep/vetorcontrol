@@ -1,3 +1,4 @@
+import { confirmJourney, journeyFailure } from "@/lib/offline/journey-start";
 import { readVisitSessions } from "@/lib/offline/visit-sessions";
 import { propertyLabel } from "@/lib/property-label";
 import { createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
@@ -466,7 +467,10 @@ function PropertyVisitPage() {
       // pausada ou pertencer a outro quarteirão/data; ao salvar, activeSession
       // ficava nula e o app exibia "Inicie uma jornada de trabalho primeiro".
       const targetBlockId = prop?.block_id ? String(prop.block_id) : null;
-      const targetBlockNumber = prop?.block_number != null ? String(prop.block_number) : null;
+      if (!targetBlockId) {
+        setError("Imóvel sem quarteirão vinculado. Confira o boletim RG.");
+        return;
+      }
       const isWithinSessionWindow = (sessionDate: unknown) => {
         const value = String(sessionDate ?? "");
         if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -482,11 +486,7 @@ function PropertyVisitPage() {
             : query.in("status", ["in_progress", "paused"]).order("updated_at", { ascending: false })) as any;
         },
         filter: (r) => {
-          const blockMatches = targetBlockId
-            ? String(r.block_id ?? "") === targetBlockId
-            : targetBlockNumber
-              ? String(r.block_number ?? "") === targetBlockNumber
-              : true;
+          const blockMatches = String(r.block_id ?? "") === targetBlockId;
           return (
             (!sessionId || r.id === sessionId) &&
             r.user_id === user.id &&
@@ -519,6 +519,7 @@ function PropertyVisitPage() {
             updated_at: new Date().toISOString(),
           });
           session = { ...session, ...(resumed ?? {}), status: "in_progress" };
+          await confirmJourney(session);
           console.log("[JOURNEY_AUTO_RESUMED_PROPERTY]", {
             session_id: session.id,
             session_date: session.session_date,
@@ -526,13 +527,17 @@ function PropertyVisitPage() {
             block_number: session.block_number ?? null,
           });
         } catch (e: any) {
-          console.warn("[JOURNEY_AUTO_RESUME_PROPERTY_ERR]", {
-            session_id: session.id,
-            error: e?.message,
-          });
+          setError(e?.message || "Não foi possível retomar a jornada.");
+          return;
         }
       }
-      
+      if (!session && sessionId) {
+        const failed = await db.mutations.where("table").equals("field_work_sessions")
+          .filter(m => m.status === "error" && m.payload.user_id === user.id && m.payload.id === sessionId).first();
+        setError(failed ? journeyFailure(failed) : "Jornada indisponível. Confira a data, o quarteirão e a sincronização.");
+        return;
+      }
+
         if (session) {
           setActiveSession(session);
           
