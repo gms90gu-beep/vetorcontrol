@@ -19,6 +19,7 @@ import {
   AlertTriangle,
   ClipboardList,
   Loader2,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -107,7 +108,7 @@ export function SupervisionDashboard() {
       const today = getOperationalDate();
       setProfile(prof);
       setScopeLabel(`${active?.name || (active?.id ? "Ciclo ativo" : "Todos os ciclos")} · produção de diárias encerradas`);
-      setUpdatedAt(new Date().toLocaleString("pt-BR"));
+      setUpdatedAt(new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }));
       setAgents(team.map((agent) => {
         const totals = productionTotals(records.filter((r) => r.agent_id === agent.id));
         return { ...agent, stats: { worked: totals.worked, closed: totals.closed, focus: totals.positive },
@@ -248,7 +249,7 @@ export function SupervisionDashboard() {
   const totalClosed = agents.reduce((s, a) => s + (a.stats?.closed || 0), 0);
   const totalFocus = agents.reduce((s, a) => s + (a.stats?.focus || 0), 0);
   const alertsNoActivity = agents.filter((a) => ["agente", "agent"].includes(a.role) && a.is_active !== false && !a.hasAnyToday).length;
-  const progressPct = totalWorked + totalClosed > 0 ? Math.round((totalClosed / (totalWorked + totalClosed)) * 100) : 0;
+  const progressPct = totalWorked > 0 ? Math.round((totalClosed / totalWorked) * 100) : 0;
   const roleLabel =
     role === "admin_master"
       ? "ADMIN MASTER"
@@ -325,7 +326,7 @@ export function SupervisionDashboard() {
             />
           </div>
           <p className="mt-1 text-[9px] text-[#2e4a60]">
-            {totalClosed} de {Math.max(totalWorked, 0)} imóveis trabalhados
+            {totalClosed} de {totalWorked} imóveis fechados
           </p>
         </div>
 
@@ -409,12 +410,26 @@ export function SupervisionDashboard() {
           </Dialog>
         </div>
 
-        <div className="rounded-xl bg-white p-3 text-xs text-slate-600 space-y-2">
-        <p>{scopeLabel} · {role === "admin_master" ? "Todos os agentes e supervisores cadastrados" : "Equipe vinculada"} · Fonte: servidor · {updatedAt || "aguardando atualização"}</p>
-        <p>{agents.filter((a) => a.role === "supervisor").length} supervisor(es). Atividade de hoje considera somente a data de hoje; jornadas pausadas e antigas abertas aparecem como jornada em aberto.</p>
-        <Button size="sm" variant="outline" onClick={fetchAll} disabled={isLoading}>Atualizar equipe</Button>
-        {loadError && <p role="alert" className="text-red-700">{loadError}. Os indicadores estão indisponíveis.</p>}
-      </div>
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <p className="flex-1 text-[11px] text-muted-foreground">
+              {scopeLabel} · {role === "admin_master" ? "Todos os agentes e supervisores cadastrados" : "Equipe vinculada"} · {agents.filter((a) => a.role === "supervisor").length} supervisor(es){updatedAt ? ` · atualizado às ${updatedAt}` : ""}
+            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={fetchAll}
+              disabled={isLoading}
+              aria-label="Atualizar equipe"
+              title="Atualizar equipe"
+              className="h-7 w-7 shrink-0 text-slate-500"
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", isLoading && "animate-spin")} />
+            </Button>
+          </div>
+          {loadError && <p role="alert" className="text-xs text-red-700">{loadError}. Os indicadores estão indisponíveis.</p>}
+        </div>
       {/* Métricas */}
         <div className="grid grid-cols-3 gap-3">
           <MetricCard
