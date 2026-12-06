@@ -53,6 +53,7 @@ function getPanelTitle(role: string | null) {
 
 export function OperationalHeader() {
   const [agent, setAgent] = useState<any>(null);
+  const [profile, setProfile] = useState<any>(null);
   const [activeCycle, setActiveCycle] = useState<any>(null);
   const [activeWeek, setActiveWeek] = useState<any>(null);
   const [activeSession, setActiveSession] = useState<any>(null);
@@ -81,6 +82,17 @@ export function OperationalHeader() {
       if (agentData) {
         setAgent(agentData);
         setWorkStatus(agentData.work_status || 'available');
+      }
+
+      // Perfil do usuário: fonte única de nome/iniciais/município do cabeçalho
+      const { data: profileData } = await supabase
+        .from("profiles")
+        .select("full_name, city")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (profileData) {
+        setProfile(profileData);
       }
 
       // 2. Get active session
@@ -149,6 +161,14 @@ export function OperationalHeader() {
     }
   };
 
+  const isManager = role === "supervisor" || role === "coordenador" || role === "admin_master";
+  const displayName = profile?.full_name || agent?.name || "Agente";
+  const initials = (() => {
+    const parts = displayName.trim().split(/\s+/);
+    return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "AG";
+  })();
+  const municipality = agent?.municipality || profile?.city || "Município";
+
   const handleSignOut = async () => {
     await supabase.auth.signOut();
     navigate({ to: "/login" });
@@ -164,22 +184,26 @@ export function OperationalHeader() {
               <div className="flex items-center gap-2">
                 <span className={cn(
                   "h-2 w-2 rounded-full",
-                  workStatus === 'in_work' ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)] animate-pulse" : "bg-slate-500"
+                  isManager ? "bg-blue-400" : workStatus === 'in_work' ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)] animate-pulse" : "bg-slate-500"
                 )} />
                 <span className="text-[10px] font-black uppercase tracking-widest text-slate-200">
-                  {workStatus === 'in_work' ? "🟢 Em Trabalho" : "⚫ Expediente Encerrado"}
+                  {isManager ? getPanelTitle(role) : workStatus === 'in_work' ? "🟢 Em Trabalho" : "⚫ Expediente Encerrado"}
                 </span>
               </div>
               <h1 className="text-lg font-black tracking-tight leading-none text-white">
-                {agent?.name || "Agente"}
+                {displayName}
               </h1>
               <p className="text-[10px] font-black uppercase tracking-widest text-blue-300">
-                {getPanelTitle(role)}
+                {isManager ? (activeCycle?.name || "Gestão de equipes") : getPanelTitle(role)}
               </p>
               <div className="flex items-center gap-2 mt-0.5">
-                <span className="text-[9px] font-bold text-slate-300 uppercase tracking-tight">{agent?.registration_id || "MATRÍCULA"}</span>
-                <span className="h-1 w-1 rounded-full bg-slate-600" />
-                <span className="text-[9px] font-bold text-blue-200 uppercase tracking-tight">{agent?.municipality || "Município"}</span>
+                {!isManager && (
+                  <>
+                    <span className="text-[9px] font-bold text-slate-300 uppercase tracking-tight">{agent?.registration_id || "MATRÍCULA"}</span>
+                    <span className="h-1 w-1 rounded-full bg-slate-600" />
+                  </>
+                )}
+                <span className="text-[9px] font-bold text-blue-200 uppercase tracking-tight">{municipality}</span>
               </div>
             </div>
           </div>
@@ -215,9 +239,9 @@ export function OperationalHeader() {
                 <DropdownMenuTrigger asChild>
                   <button className="relative outline-none group active:scale-95 transition-transform">
                     <Avatar className="h-10 w-10 border-2 border-white/10 relative shadow-xl">
-                      <AvatarImage src={agent?.photo_url} alt={agent?.name} className="object-cover" />
+                      <AvatarImage src={agent?.photo_url} alt={displayName} className="object-cover" />
                       <AvatarFallback className="bg-slate-700 text-slate-400 font-black text-sm">
-                        {agent?.name?.substring(0, 2).toUpperCase() || "AG"}
+                        {initials}
                       </AvatarFallback>
                     </Avatar>
                   </button>
@@ -240,6 +264,29 @@ export function OperationalHeader() {
         </div>
       </div>
 
+      {/* Lower Header: faixa contextual de gestão (supervisor/coordenador/admin_master) */}
+      {isManager ? (
+      <div className="bg-slate-950 px-4 py-2 border-t border-white/5">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-[9px] font-black text-slate-300 uppercase tracking-[0.2em]">{getPanelTitle(role)}</span>
+          <span className="h-1 w-1 rounded-full bg-slate-600" />
+          <span className="text-[9px] font-bold text-blue-200 uppercase tracking-tight">{municipality}</span>
+          {activeCycle && (
+            <>
+              <span className="h-1 w-1 rounded-full bg-slate-600" />
+              <span className="text-[9px] font-bold text-slate-300 uppercase tracking-tight">{activeCycle.name || "Ciclo ativo"}</span>
+            </>
+          )}
+          {activeWeek && (
+            <>
+              <span className="h-1 w-1 rounded-full bg-slate-600" />
+              <span className="text-[9px] font-bold text-slate-300 uppercase tracking-tight">Semana {activeWeek.number}</span>
+            </>
+          )}
+        </div>
+      </div>
+      ) : (
+        <>
       {/* Lower Header: Progress & Territory */}
       <div className="bg-slate-950 px-4 py-2 border-t border-white/5">
         <div className="max-w-7xl mx-auto flex flex-col gap-2">
@@ -277,11 +324,9 @@ export function OperationalHeader() {
             <span className="text-[8px] font-black text-slate-300 uppercase tracking-tighter">Fechados</span>
             <span className="text-sm font-black text-amber-500">{todayStats.pending}</span>
          </div>
-         <div className="flex-1 px-4 py-2 flex flex-col items-center justify-center">
-            <span className="text-[8px] font-black text-slate-300 uppercase tracking-tighter">Focos (+)</span>
-            <span className="text-sm font-black text-red-500">0</span>
-         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

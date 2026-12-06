@@ -19,6 +19,7 @@ import {
   AlertTriangle,
   ClipboardList,
   Loader2,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -107,7 +108,7 @@ export function SupervisionDashboard() {
       const today = getOperationalDate();
       setProfile(prof);
       setScopeLabel(`${active?.name || (active?.id ? "Ciclo ativo" : "Todos os ciclos")} · produção de diárias encerradas`);
-      setUpdatedAt(new Date().toLocaleString("pt-BR"));
+      setUpdatedAt(new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }));
       setAgents(team.map((agent) => {
         const totals = productionTotals(records.filter((r) => r.agent_id === agent.id));
         return { ...agent, stats: { worked: totals.worked, closed: totals.closed, focus: totals.positive },
@@ -248,7 +249,8 @@ export function SupervisionDashboard() {
   const totalClosed = agents.reduce((s, a) => s + (a.stats?.closed || 0), 0);
   const totalFocus = agents.reduce((s, a) => s + (a.stats?.focus || 0), 0);
   const alertsNoActivity = agents.filter((a) => ["agente", "agent"].includes(a.role) && a.is_active !== false && !a.hasAnyToday).length;
-  const progressPct = totalWorked + totalClosed > 0 ? Math.round((totalClosed / (totalWorked + totalClosed)) * 100) : 0;
+  const progressPct = totalWorked > 0 ? Math.round((totalClosed / totalWorked) * 100) : 0;
+  const teamInField = agents.some((a) => a.hasAnyToday);
   const roleLabel =
     role === "admin_master"
       ? "ADMIN MASTER"
@@ -267,25 +269,25 @@ export function SupervisionDashboard() {
     profile?.full_name || user?.email?.split("@")[0] || "Usuário";
 
   return (
-    <div className="min-h-screen bg-[#f4f5f7]">
+    <div className="min-h-screen bg-background">
       {/* HEADER ESCURO ÚNICO */}
-      <div className="bg-[#0b1520] text-white px-[14px] pt-[14px] pb-[14px]">
+      <div className="bg-auth-background text-white px-[14px] pt-[14px] pb-[14px]">
         {/* Linha superior */}
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1a3a2a] px-2.5 py-1 text-[10px] font-bold text-[#34d399]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#34d399]" /> Em trabalho
+            <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold", teamInField ? "bg-success/15 text-success" : "bg-white/10 text-white/60")}>
+              <span className={cn("h-1.5 w-1.5 rounded-full", teamInField ? "bg-success" : "bg-white/40")} /> {teamInField ? "Em trabalho" : "Sem jornada ativa"}
             </span>
             <p className="mt-2 text-base font-bold text-white truncate leading-tight">
               {displayName}
             </p>
-            <p className="text-[9px] font-bold uppercase tracking-widest text-[#3b9ede]">
+            <p className="text-[9px] font-bold uppercase tracking-widest text-info">
               {roleLabel}
             </p>
             <p className="text-[10px] font-semibold text-white/80 truncate">
               {panelTitle}
             </p>
-            <p className="text-[9px] text-[#2e4a60] truncate">
+            <p className="text-[9px] text-auth-muted truncate">
               {profile?.city || "—"}
             </p>
           </div>
@@ -294,38 +296,38 @@ export function SupervisionDashboard() {
               onClick={() => signOut()}
               variant="ghost"
               size="sm"
-              className="h-8 px-2.5 bg-[#111e2e] border border-[#1e3048] text-[#4a6b80] hover:bg-[#1a2a3e] hover:text-white text-xs font-bold rounded-lg"
+              className="h-8 px-2.5 bg-auth-card border border-white/10 text-auth-muted hover:bg-auth-field hover:text-white text-xs font-bold rounded-lg"
             >
               <LogOut className="h-3.5 w-3.5 mr-1" /> Sair
             </Button>
-            <div className="h-10 w-10 rounded-full bg-[#1a4a7a] border border-[#2a6aaa] flex items-center justify-center font-black text-[#3b9ede] text-xs">
+            <div className="h-10 w-10 rounded-full bg-info/20 border border-info/30 flex items-center justify-center font-black text-info text-xs">
               {initials(profile?.full_name)}
             </div>
           </div>
         </div>
 
         {/* Divisor */}
-        <div className="my-3 h-px bg-[#1e3048]" />
+        <div className="my-3 h-px bg-white/10" />
 
         {/* Bloco de território */}
         <div>
           <div className="flex items-center justify-between">
-            <span className="text-[8px] font-bold uppercase tracking-widest text-[#2e4a60]">
+            <span className="text-[8px] font-bold uppercase tracking-widest text-auth-muted">
               Território atual
             </span>
-            <span className="text-[9px] font-bold text-[#34d399]">{progressPct}%</span>
+            <span className="text-[9px] font-bold text-success">{progressPct}%</span>
           </div>
           <p className="mt-1 text-[13px] font-bold text-white">
             {totalWorked > 0 ? "Equipe em campo" : "Sem atividade hoje"}
           </p>
-          <div className="mt-1.5 h-[3px] w-full rounded-full bg-[#1e3048] overflow-hidden">
+          <div className="mt-1.5 h-[3px] w-full rounded-full bg-white/10 overflow-hidden">
             <div
-              className="h-full bg-[#34d399] transition-all"
+              className="h-full bg-success transition-all"
               style={{ width: `${progressPct}%` }}
             />
           </div>
-          <p className="mt-1 text-[9px] text-[#2e4a60]">
-            {totalClosed} de {Math.max(totalWorked, 0)} imóveis trabalhados
+          <p className="mt-1 text-[9px] text-auth-muted">
+            {totalClosed} de {totalWorked} imóveis fechados
           </p>
         </div>
 
@@ -333,7 +335,7 @@ export function SupervisionDashboard() {
         <div className="mt-3 grid grid-cols-3 gap-2">
           <OpCard label="Trabalhados" value={totalWorked} color="text-white" />
           <OpCard label="Fechados" value={totalClosed} color="text-white" />
-          <OpCard label="Focos+" value={totalFocus} color="text-[#f87171]" />
+          <OpCard label="Focos+" value={totalFocus} color="text-danger" />
         </div>
       </div>
 
@@ -409,41 +411,52 @@ export function SupervisionDashboard() {
           </Dialog>
         </div>
 
-        <div className="rounded-xl bg-white p-3 text-xs text-slate-600 space-y-2">
-        <p>{scopeLabel} · {role === "admin_master" ? "Todos os agentes e supervisores cadastrados" : "Equipe vinculada"} · Fonte: servidor · {updatedAt || "aguardando atualização"}</p>
-        <p>{agents.filter((a) => a.role === "supervisor").length} supervisor(es). Atividade de hoje considera somente a data de hoje; jornadas pausadas e antigas abertas aparecem como jornada em aberto.</p>
-        <Button size="sm" variant="outline" onClick={fetchAll} disabled={isLoading}>Atualizar equipe</Button>
-        {loadError && <p role="alert" className="text-red-700">{loadError}. Os indicadores estão indisponíveis.</p>}
-      </div>
       {/* Métricas */}
         <div className="grid grid-cols-3 gap-3">
           <MetricCard
             label="Agentes"
             value={totals.total}
             icon={Users}
-            color="#185fa5"
+            colorClass="text-info"
           />
           <MetricCard
             label="Ativos"
             value={totals.active}
             icon={Activity}
-            color="#3b6d11"
+            colorClass="text-success"
           />
           <MetricCard
             label="Inativos"
             value={totals.inactive}
             icon={UserX}
-            color="#a32d2d"
+            colorClass="text-danger"
           />
         </div>
 
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <p className="flex-1 text-[11px] text-muted-foreground">
+              {scopeLabel} · {role === "admin_master" ? "Todos os agentes e supervisores cadastrados" : "Equipe vinculada"} · {agents.filter((a) => a.role === "supervisor").length} supervisor(es){updatedAt ? ` · atualizado às ${updatedAt}` : ""}
+            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={fetchAll}
+              disabled={isLoading}
+              aria-label="Atualizar equipe"
+              title="Atualizar equipe"
+              className="h-7 w-7 shrink-0 text-slate-500"
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", isLoading && "animate-spin")} />
+            </Button>
+          </div>
+          {loadError && <p role="alert" className="text-xs text-red-700">{loadError}. Os indicadores estão indisponíveis.</p>}
+        </div>
         {/* Alertas */}
         {alertsNoActivity > 0 && (
-          <div
-            className="rounded-2xl border-l-4 bg-white p-3 flex items-center gap-2 shadow-sm"
-            style={{ borderColor: "#f59e0b" }}
-          >
-            <AlertTriangle className="h-4 w-4" style={{ color: "#f59e0b" }} />
+          <div className="rounded-2xl border-l-4 border-l-warning bg-white p-3 flex items-center gap-2 shadow-sm">
+            <AlertTriangle className="h-4 w-4 text-warning" />
             <p className="text-xs font-bold text-slate-700">
               {alertsNoActivity} agente(s) sem registro hoje.
             </p>
@@ -709,7 +722,7 @@ function OpCard({
   color: string;
 }) {
   return (
-    <div className="rounded-xl bg-[#111e2e] border border-[#1e3048] p-2.5 text-center">
+    <div className="rounded-xl bg-auth-card border border-white/10 p-2.5 text-center">
       <p className={cn("text-xl font-black tracking-tight", color)}>{value}</p>
       <p className="text-[9px] font-black text-white/40 uppercase tracking-widest mt-0.5">
         {label}
@@ -722,16 +735,16 @@ function MetricCard({
   label,
   value,
   icon: Icon,
-  color,
+  colorClass,
 }: {
   label: string;
   value: number;
   icon: any;
-  color: string;
+  colorClass: string;
 }) {
   return (
     <div className="bg-white rounded-2xl p-3 border border-slate-100 shadow-sm">
-      <Icon className="h-4 w-4" style={{ color }} />
+      <Icon className={cn("h-4 w-4", colorClass)} />
       <p className="text-2xl font-black text-slate-900 mt-1.5 leading-none">{value}</p>
       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-0.5">
         {label}
@@ -757,7 +770,7 @@ function MiniStat({
       <span
         className={cn(
           "text-xs font-black",
-          danger ? "text-[#f87171]" : "text-slate-700",
+          danger ? "text-danger" : "text-slate-700",
         )}
       >
         {value}
@@ -791,7 +804,7 @@ function StatBox({
       <p
         className={cn(
           "text-xl font-black",
-          danger ? "text-[#f87171]" : "text-slate-800",
+          danger ? "text-danger" : "text-slate-800",
         )}
       >
         {value}
