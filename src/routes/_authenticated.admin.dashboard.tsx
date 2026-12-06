@@ -16,14 +16,18 @@ import {
   downloadXLSX,
 } from "@/lib/institutional-export";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Collapsible, CollapsibleContent, CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import {
-  Activity, AlertTriangle, Building2, Bug, Download, FileSpreadsheet, FileText,
-  Loader2, Map as MapIcon, Users,
+  Activity, AlertTriangle, Building2, Bug, ChevronDown, Download, FileSpreadsheet, FileText,
+  Loader2, Map as MapIcon, SlidersHorizontal, Users,
 } from "lucide-react";
 import { requireManagerGuard } from "@/lib/role-guards";
 
@@ -53,6 +57,7 @@ function ExecutiveDashboardPage() {
   const [supervisorId, setSupervisorId] = useState<string>("all");
   const [municipality, setMunicipality] = useState<string>("all");
 
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [cycles, setCycles] = useState<any[]>([]);
   const [supervisors, setSupervisors] = useState<any[]>([]);
   const [cities, setCities] = useState<string[]>([]);
@@ -94,6 +99,14 @@ function ExecutiveDashboardPage() {
 
   if (!online) return <OfflineNotAvailable feature="Dashboard Administrativo" />;
   const k = data?.kpis;
+
+  const fmtDate = (iso: string) => { const [y, m, d] = iso.split("-"); return `${d}/${m}/${y}`; };
+  const filterSummary = [
+    from === isoOffset(-30) && to === isoOffset(0) ? "Últimos 30 dias" : `${fmtDate(from)} a ${fmtDate(to)}`,
+    cycleId === "all" ? "Todos os ciclos" : cycles.find((c) => c.id === cycleId)?.name || "Ciclo selecionado",
+    supervisorId === "all" ? "Todos os supervisores" : supervisors.find((sv) => sv.id === supervisorId)?.full_name || "Supervisor selecionado",
+    municipality === "all" ? "Todos os municípios" : municipality,
+  ].join(" · ");
 
   const exportPDF = () => {
     if (!data) return;
@@ -167,12 +180,26 @@ function ExecutiveDashboardPage() {
 
   return (
     <div className="container mx-auto max-w-7xl p-3 sm:p-6 space-y-4">
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-lg">Painel Executivo — Admin Master</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="grid grid-cols-2 lg:grid-cols-6 gap-2 items-end">
+      <div>
+        <h1 className="text-xl font-black tracking-tight">Painel Executivo</h1>
+        <p className="text-xs text-muted-foreground">Indicadores de produção por período e equipe</p>
+      </div>
+
+      <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
+        <Card>
+          <div className="flex items-center gap-2 p-3">
+            <SlidersHorizontal className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <p className="flex-1 truncate text-xs text-muted-foreground">{filterSummary}</p>
+            <CollapsibleTrigger asChild>
+              <Button size="sm" variant="outline">
+                {filtersOpen ? "Fechar filtros" : "Editar filtros"}
+                <ChevronDown className={cn("ml-1 h-4 w-4 transition-transform", filtersOpen && "rotate-180")} />
+              </Button>
+            </CollapsibleTrigger>
+          </div>
+          <CollapsibleContent>
+            <CardContent className="space-y-3 pt-0">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 items-end">
             <label className="text-xs">
               <div className="text-muted-foreground mb-1">De</div>
               <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
@@ -221,22 +248,12 @@ function ExecutiveDashboardPage() {
               {isFetching ? <Loader2 className="h-4 w-4 animate-spin" /> : "Atualizar"}
             </Button>
           </div>
-          <div className="flex flex-wrap gap-2 pt-2 border-t">
-            <Button size="sm" variant="outline" onClick={exportPDF} disabled={!data || !!error || isFetching || from > to}>
-              <FileText className="h-4 w-4 mr-1" /> PDF institucional
-            </Button>
-            <Button size="sm" variant="outline" onClick={exportXLSX} disabled={!data || !!error || isFetching || from > to}>
-              <FileSpreadsheet className="h-4 w-4 mr-1" /> XLSX
-            </Button>
-            <Button size="sm" variant="outline" onClick={exportCSV} disabled={!data || !!error || isFetching || from > to}>
-              <Download className="h-4 w-4 mr-1" /> CSV
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+            </CardContent>
+          </CollapsibleContent>
+        </Card>
+      </Collapsible>
 
       {(error || filterError || from > to) && <p role="alert" className="text-sm text-red-700">{from > to ? "A data inicial deve ser anterior à final." : (error as Error)?.message || filterError} Use Atualizar para tentar novamente.</p>}
-      <p className="text-xs text-muted-foreground">Produção: somente diárias encerradas no período selecionado. Pendências: estoque aberto atual dos agentes/ciclo selecionados, independentemente das datas De/Até.</p>
       {error || from > to ? null : isLoading || !k ? (
         <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin" /></div>
       ) : (
@@ -272,6 +289,19 @@ function ExecutiveDashboardPage() {
             />
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="flex-1 text-sm font-bold">Relatórios do período</p>
+            <Button size="sm" variant="outline" onClick={exportPDF} disabled={!data || !!error || isFetching || from > to}>
+              <FileText className="h-4 w-4 mr-1" /> PDF institucional
+            </Button>
+            <Button size="sm" variant="outline" onClick={exportXLSX} disabled={!data || !!error || isFetching || from > to}>
+              <FileSpreadsheet className="h-4 w-4 mr-1" /> XLSX
+            </Button>
+            <Button size="sm" variant="outline" onClick={exportCSV} disabled={!data || !!error || isFetching || from > to}>
+              <Download className="h-4 w-4 mr-1" /> CSV
+            </Button>
+          </div>
+
           <SimpleTable
             title="Top 10 agentes (período)"
             head={["#", "Agente", "Imóveis", "Focos+"]}
@@ -279,7 +309,7 @@ function ExecutiveDashboardPage() {
           />
         </>
       )}
-      <p className="text-xs text-muted-foreground">Fonte: <code>daily_work_records</code> + RG (boletins_rg/blocks/properties).</p>
+      <p className="text-[11px] text-muted-foreground">Produção: somente diárias encerradas no período selecionado. Pendências: estoque aberto atual dos agentes/ciclo selecionados, independentemente das datas De/Até. Fonte: diárias encerradas (DWR) e RG.</p>
     </div>
   );
 }
