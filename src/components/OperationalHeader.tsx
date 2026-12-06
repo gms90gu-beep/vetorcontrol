@@ -277,10 +277,6 @@ export function OperationalHeader() {
             <span className="text-[8px] font-black text-slate-300 uppercase tracking-tighter">Fechados</span>
             <span className="text-sm font-black text-amber-500">{todayStats.pending}</span>
          </div>
-         <div className="flex-1 px-4 py-2 flex flex-col items-center justify-center">
-            <span className="text-[8px] font-black text-slate-300 uppercase tracking-tighter">Focos (+)</span>
-            <span className="text-sm font-black text-red-500">0</span>
-         </div>
       </div>
     </div>
   );
