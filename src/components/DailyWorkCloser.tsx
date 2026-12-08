@@ -1,4 +1,5 @@
 import { blockProductionCounts } from "@/lib/block-production-counts";
+import { classifyFocusVisit } from "@/lib/confirmed-focus";
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
@@ -228,17 +229,25 @@ async function buildDailySnapshot(
   const propType = new Map<string, string>();
   for (const p of propsAll) propType.set(p.id, String(p.type || ""));
   const strategicPropIds = new Set<string>();
+  // Imóveis distintos com foco CONFIRMADO (properties_positive da DWR).
+  const positivePropIds = new Set<string>();
 
   for (const v of allVisits) {
     snap.workedCount++;
     if (v.status === "closed") snap.closedCount++;
     if (v.status === "refused") snap.refusedCount++;
     if (v.status === "visited") snap.visitedCount++;
-    if (v.has_focus) { snap.focusCount++; snap.positiveProps++; }
     if (propType.get(v.property_id) === "strategic_point") {
       strategicPropIds.add(v.property_id);
     }
     const deps = depByVisit.get(v.id) || [];
+    // Foco positivo = só confirmado pelo laboratório (status 'positive' ou
+    // depósito com is_positive). Foco apenas encontrado/em análise NÃO conta
+    // aqui — regra de domínio, Gustavo 08/12/2026 (ver confirmed-focus.ts).
+    if (classifyFocusVisit({ ...v, visit_deposits: deps }) === "positive") {
+      snap.focusCount++;
+      if (v.property_id) positivePropIds.add(v.property_id);
+    }
     const q = deps.reduce((a: number, d: any) => a + (Number(d.quantity) || 0), 0);
     snap.depExisting += q;
     snap.depInspected += q;
@@ -269,7 +278,9 @@ async function buildDailySnapshot(
       const qty = Number(d.quantity) || 0;
       if (code in snap.depByType) {
         snap.depByType[code] += qty;
-        if (d.is_positive && v.has_focus) snap.fociByType[code] += qty;
+        // foci_by_type conta TODOS os depósitos positivos do dia, sem exigir
+        // has_focus — mesma regra do refresh do servidor (migration 0012).
+        if (d.is_positive) snap.fociByType[code] += qty;
       }
     }
     const treatAmt = Number(v.treatment_amount) || 0;
@@ -292,6 +303,10 @@ async function buildDailySnapshot(
     }
   }
   snap.strategicPointsWorked = strategicPropIds.size;
+  // properties_positive = imóveis DISTINTOS com foco confirmado (antes era
+  // incrementado por visita com has_focus — contava visita, não imóvel, e
+  // contava foco em análise como positivo).
+  snap.positiveProps = positivePropIds.size;
   const byProperty = new Map<string, any[]>();
   for (const v of allVisits) {
     const arr = byProperty.get(v.property_id) || [];
@@ -1191,7 +1206,7 @@ export function DailyWorkCloser({
 
         const { data: todayVisits } = await supabase
           .from("visits")
-          .select("id, status, property_id, treatment_amount, treated_deposits, elimination_amount, has_focus, larvicide_unit, tubitos_coletados, sample_collected, visit_date, field_work_session_id")
+          .select("id, status, property_id, treatment_amount, treated_deposits, elimination_amount, has_focus, focus_analysis_status, larvicide_unit, tubitos_coletados, sample_collected, visit_date, field_work_session_id")
           .eq("cycle_id", cycle.id)
           .eq("agent_id", user.id)
           .gte("visit_date", startOfDayIso)
@@ -1244,13 +1259,19 @@ export function DailyWorkCloser({
             fociByType: { ...EMPTY_DEP_MAP },
           };
           const byProp = new Map<string, any[]>();
+          const rebuiltPositivePropIds = new Set<string>();
           for (const v of todayVisits || []) {
             rebuilt.workedCount++;
             if (v.status === "closed") rebuilt.closedCount++;
             if (v.status === "refused") rebuilt.refusedCount++;
             if (v.status === "visited") rebuilt.visitedCount++;
-            if (v.has_focus) { rebuilt.focusCount++; rebuilt.positiveProps++; }
             const deps = depByVisit.get(v.id) || [];
+            // Mesma regra canônica do snapshot principal: só foco confirmado
+            // pelo laboratório conta como positivo (ver confirmed-focus.ts).
+            if (classifyFocusVisit({ ...v, visit_deposits: deps }) === "positive") {
+              rebuilt.focusCount++;
+              if (v.property_id) rebuiltPositivePropIds.add(v.property_id);
+            }
             const q = deps.reduce((a: number, d: any) => a + (Number(d.quantity) || 0), 0);
             rebuilt.depExisting += q;
             rebuilt.depInspected += q;
@@ -1267,7 +1288,7 @@ export function DailyWorkCloser({
               const qty = Number(d.quantity) || 0;
               if (code in rebuilt.depByType) {
                 rebuilt.depByType[code] += qty;
-                if (d.is_positive && v.has_focus) rebuilt.fociByType[code] += qty;
+                if (d.is_positive) rebuilt.fociByType[code] += qty;
               }
             }
             const treatAmt = Number(v.treatment_amount) || 0;
@@ -1286,6 +1307,7 @@ export function DailyWorkCloser({
             arr.push(v);
             byProp.set(v.property_id, arr);
           }
+          rebuilt.positiveProps = rebuiltPositivePropIds.size;
           for (const [, list] of byProp) {
             const last = list.sort((a, b) => String(b.visit_date).localeCompare(String(a.visit_date)))[0];
             if (last && (last.status === "closed" || last.status === "refused")) rebuilt.pendingLocal++;
@@ -1555,7 +1577,12 @@ export function DailyWorkCloser({
         focus: snap.focusCount,
       });
 
-      // Reconciliação oficial: agrupamentos por tipo são fonte de verdade.
+      // Reconciliação oficial: agrupamentos por tipo são fonte de verdade
+      // para os TOTAIS DE DEPÓSITOS. `positive_foci` (visitas com foco
+      // confirmado) NÃO é reconciliado com `totalFoci` (quantidade de
+      // depósitos positivos): unidades diferentes — uma visita pode ter 2+
+      // depósitos positivos. A reconciliação antiga sobrescrevia focusCount
+      // com totalFoci e gravava quantidade de depósitos na coluna de visitas.
       const { reconcileIntegrity } = await import("@/lib/daily-integrity");
       const integrity = reconcileIntegrity({
         depByType: {
@@ -1569,13 +1596,20 @@ export function DailyWorkCloser({
           d1: snap.fociByType.D1, d2: snap.fociByType.D2, e: snap.fociByType.E,
         },
         declaredTotalDeposits: snap.depInspected,
-        declaredPositiveFoci: snap.focusCount,
       });
       if (integrity.log.reconciled) {
         console.warn("[INTEGRIDADE] divergência reconciliada", integrity.log);
         snap.depExisting = integrity.totalDeposits;
         snap.depInspected = integrity.totalDeposits;
-        snap.focusCount = integrity.totalFoci;
+      }
+      // Consistência: depósitos positivos sem nenhuma visita classificada como
+      // confirmada não deveria acontecer (depósito positivo só existe via
+      // resultado de laboratório) — registra para investigação, sem bloquear.
+      if (integrity.totalFoci > 0 && snap.focusCount === 0) {
+        console.warn("[INTEGRIDADE] depósitos positivos sem visita confirmada", {
+          totalFoci: integrity.totalFoci,
+          focusCount: snap.focusCount,
+        });
       }
       setSnapshot(snap);
 
@@ -2012,6 +2046,9 @@ export function DailyWorkCloser({
         properties_closed: snap.closedCount || stats.closed,
         properties_refused: snap.refusedCount || stats.refused,
         properties_recovered: recoveredCount,
+        // positive_foci = VISITAS com foco confirmado pelo laboratório;
+        // properties_positive = IMÓVEIS distintos com foco confirmado.
+        // Foco em análise NÃO entra aqui (regra de domínio, 08/12/2026).
         properties_positive: snap.positiveProps,
         deposits_existing: snap.depExisting,
         deposits_inspected: snap.depInspected,

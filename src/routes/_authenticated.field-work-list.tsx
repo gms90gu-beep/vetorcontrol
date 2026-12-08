@@ -1,4 +1,5 @@
 import { readVisitSessions } from "@/lib/offline/visit-sessions";
+import { classifyFocusVisit } from "@/lib/confirmed-focus";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { blockManagersGuard } from "@/lib/role-guards";
 import { resolveCycleWeek, getEpiWeek } from "@/lib/cycle-week";
@@ -595,6 +596,7 @@ function FieldWorkListPage() {
             status,
             activity_type,
             has_focus,
+            focus_analysis_status,
             treatment_applied,
             treatment_amount,
             larvicide_unit,
@@ -839,7 +841,15 @@ function FieldWorkListPage() {
               ...p,
               status: latestVisit?.status || "not_visited",
               has_focus: latestVisit?.has_focus || latestVisit?.visit_deposits?.some((d: any) => d.is_positive) || false,
-              has_positive_focus: Boolean(latestVisit?.has_focus),
+              // "Foco positivo" = SÓ confirmado pelo laboratório (status
+              // 'positive' ou depósito is_positive). Antes era
+              // Boolean(latestVisit?.has_focus) — foco em análise contava
+              // como positivo aqui, no contador "Focos positivos (análise)",
+              // no PDF do boletim e no modal de encerramento (via stats.focus).
+              // Regra de domínio, Gustavo 08/12/2026 (confirmed-focus.ts).
+              has_positive_focus: latestVisit
+                ? classifyFocusVisit(latestVisit) === "positive"
+                : false,
               treatment_applied: latestVisit?.treatment_applied || latestVisit?.visit_deposits?.some((d: any) => d.is_treated) || false,
               is_pending: latestVisit?.activity_type === 'pending' || latestVisit?.status === 'closed' || latestVisit?.status === 'refused',
               latest_visit: latestVisit

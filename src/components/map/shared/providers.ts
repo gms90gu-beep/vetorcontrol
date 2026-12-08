@@ -58,11 +58,23 @@ export const MARKER_COLORS = {
 export type MarkerStatus = keyof typeof MARKER_COLORS;
 
 export function classifyProperty(p: {
+  /** Foco confirmado pelo laboratório — único caso que rende "Foco positivo". */
+  has_confirmed_positive_focus?: boolean | null;
+  /** Foco encontrado, ainda em análise (sem resultado do laboratório). */
+  has_focus_found?: boolean | null;
+  /**
+   * @deprecated Coluna legada `properties.had_previous_focus`: sem nenhum
+   * escritor no código e sem procedência conhecida — nunca significou
+   * "positivo confirmado pelo laboratório". Tratada como foco encontrado
+   * (em análise), para não apagar o histórico nem afirmar positividade.
+   * Regra de domínio, Gustavo 08/12/2026.
+   */
   had_previous_focus?: boolean | null;
   has_pendency?: boolean | null;
   type?: string | null;
 }): { status: MarkerStatus; color: string; label: string } {
-  if (p.had_previous_focus) return { status: "focus", color: MARKER_COLORS.focus, label: "Foco positivo" };
+  if (p.has_confirmed_positive_focus) return { status: "focus", color: MARKER_COLORS.focus, label: "Foco positivo" };
+  if (p.has_focus_found || p.had_previous_focus) return { status: "focus_found", color: MARKER_COLORS.focus_found, label: "Foco em análise" };
   if (p.has_pendency) return { status: "pendency", color: MARKER_COLORS.pendency, label: "Pendência" };
   if ((p.type || "").toLowerCase() === "strategic_point")
     return { status: "strategic", color: MARKER_COLORS.strategic, label: "Ponto estratégico" };

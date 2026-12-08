@@ -14,6 +14,7 @@
  *   [METRICS_SOURCE]  — { module, source } em cada consulta
  */
 import { supabase } from "@/integrations/supabase/client";
+import { classifyFocusVisit } from "@/lib/confirmed-focus";
 import {
   getOperationalBlockStatus,
   logBlockStatusShared,
@@ -351,13 +352,25 @@ export async function getPropertyMetrics(
   }
   logSource({ ...input, module: input.module || "getPropertyMetrics" }, "operational-block-status", { property_id: input.propertyId, visits: rows.length });
   logMigration(input.module || "property", "getPropertyMetrics", { property_id: input.propertyId });
+  // Foco positivo = SÓ confirmado pelo laboratório (status 'positive' ou
+  // depósito is_positive). Antes contava qualquer has_focus — foco em análise
+  // aparecia como positivo. Regra de domínio, Gustavo 08/12/2026.
+  const depByVisitId = new Map<string, any[]>();
+  for (const d of deposits) {
+    const arr = depByVisitId.get(d.visit_id) || [];
+    arr.push(d);
+    depByVisitId.set(d.visit_id, arr);
+  }
+  const positiveFoci = rows.filter(
+    (r: any) => classifyFocusVisit({ ...r, visit_deposits: depByVisitId.get(r.id) || [] }) === "positive",
+  ).length;
   return {
     source: "visits",
     property_id: input.propertyId,
     visit_count: rows.length,
     last_visit_at: rows[0]?.visit_date ?? null,
     last_status: rows[0]?.status ?? null,
-    positive_foci: rows.filter((r: any) => r.has_focus).length,
+    positive_foci: positiveFoci,
     deposits: Array.from(depMap.values()),
     has_geo: !!(property?.latitude && property?.longitude),
     visits: rows,

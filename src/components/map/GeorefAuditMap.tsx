@@ -19,7 +19,7 @@ type AuditProp = {
   latitude: number | null;
   longitude: number | null;
   geocoded_at: string | null;
-  has_focus?: boolean;
+  has_confirmed_focus?: boolean;
   has_pendency?: boolean;
   status: "valid" | "missing" | "invalid" | "duplicated";
 };
@@ -37,7 +37,7 @@ const LEGEND: LegendEntry[] = [
 ];
 
 function popup(p: AuditProp): string {
-  const status = p.has_focus ? "focus" : p.status;
+  const status = p.has_confirmed_focus ? "focus" : p.status;
   const color = MARKER_COLORS[status as keyof typeof MARKER_COLORS] ?? MARKER_COLORS.unknown;
   const captured = p.geocoded_at ? new Date(p.geocoded_at).toLocaleString("pt-BR") : "—";
   const gmaps = `https://www.google.com/maps/dir/?api=1&destination=${p.latitude},${p.longitude}`;
@@ -78,7 +78,7 @@ export default function GeorefAuditMap({ properties }: { properties: AuditProp[]
           id: p.id,
           lat: p.latitude!,
           lng: p.longitude!,
-          status: (p.has_focus ? "focus" : p.status) as SharedMarkerPoint["status"],
+          status: (p.has_confirmed_focus ? "focus" : p.status) as SharedMarkerPoint["status"],
           popupHtml: popup(p),
           tooltip: `${p.street_name ?? "Imóvel"} ${p.number ?? ""}`,
         })),

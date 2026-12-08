@@ -413,7 +413,7 @@ export function AgentReportsSimple() {
       "Imóveis Trabalhados",
       "Fechados",
       "Depósitos Inspecionados",
-      "Focos",
+      "Focos positivos",
       "Pendências",
       "Tubitos",
       "Larvicida(g)",
@@ -480,7 +480,7 @@ export function AgentReportsSimple() {
           <Stat label="Imóveis Trabalhados" value={todayStats.worked} />
           <Stat label="Imóveis Fechados" value={todayStats.closed} />
           <Stat label="Depósitos Inspec." value={todayStats.deposits} />
-          <Stat label="Focos Encontrados" value={todayStats.foci} accent="rose" />
+          <Stat label="Focos positivos" value={todayStats.foci} accent="rose" />
           <Stat label="Pendências" value={todayStats.pending} accent="amber" />
           <Stat label="Tubitos Coletados" value={todayStats.tubitos} />
           <Stat
@@ -575,7 +575,7 @@ export function AgentReportsSimple() {
           <Stat label="Imóveis Trabalhados" value={weekStats.worked} />
           <Stat label="Quarteirões" value={weekStats.blocks} />
           <Stat label="Depósitos Inspec." value={weekStats.deposits} />
-          <Stat label="Focos" value={weekStats.foci} accent="rose" />
+          <Stat label="Focos positivos" value={weekStats.foci} accent="rose" />
           <Stat label="Pendências" value={weekStats.pending} accent="amber" />
         </div>
 

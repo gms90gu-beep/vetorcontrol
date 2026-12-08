@@ -14,9 +14,19 @@ describe("map providers", () => {
 });
 
 describe("classifyProperty", () => {
-  it("flags focus first", () => {
-    expect(classifyProperty({ had_previous_focus: true, has_pendency: true }).color)
+  it("flags confirmed positive focus first", () => {
+    expect(classifyProperty({ has_confirmed_positive_focus: true, has_pendency: true }).color)
       .toBe(MARKER_COLORS.focus);
+    expect(classifyProperty({ has_confirmed_positive_focus: true }).label).toBe("Foco positivo");
+  });
+  it("treats a found (unconfirmed) focus as under analysis, never as positive", () => {
+    expect(classifyProperty({ has_focus_found: true }).color).toBe(MARKER_COLORS.focus_found);
+    expect(classifyProperty({ has_focus_found: true }).label).toBe("Foco em análise");
+  });
+  it("treats the legacy had_previous_focus column as found, never as positive", () => {
+    expect(classifyProperty({ had_previous_focus: true, has_pendency: true }).color)
+      .toBe(MARKER_COLORS.focus_found);
+    expect(classifyProperty({ had_previous_focus: true }).label).toBe("Foco em análise");
   });
   it("flags pendency when no focus", () => {
     expect(classifyProperty({ has_pendency: true }).color).toBe(MARKER_COLORS.pendency);

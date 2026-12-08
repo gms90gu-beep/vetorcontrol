@@ -859,6 +859,11 @@ async function readPropertyMapPoints(data: { from: string; to: string; cycleIds?
       }
     }
 
+    // Status 'positive' sem depósito is_positive (legado) também é positivo
+    // confirmado — o critério canônico é status OU depósito (confirmed-focus.ts).
+    for (const v of visits) {
+      if (v.focus_analysis_status === "positive") positiveVisitIds.add(v.id);
+    }
     for (const v of visits) {
       if (positiveVisitIds.has(v.id) && !v.focus_analysis_status && (v.has_focus || v.sample_collected)) {
         const states = sampleStatesByProp.get(v.property_id); if (states) states.pending = Math.max(0, states.pending - 1);

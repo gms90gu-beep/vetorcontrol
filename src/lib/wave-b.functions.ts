@@ -1,4 +1,5 @@
 import { validateReportRange, dailyDepositTotal } from "@/lib/management-metrics";
+import { classifyFocusVisit } from "@/lib/confirmed-focus";
 import { readManagementProfiles } from "@/lib/management-profiles";
 import { readAllQueryPages } from "@/lib/query-pages";
 import { WEEKLY_FIELDS } from "@/lib/weekly-bulletin";
@@ -422,7 +423,7 @@ export const getTeamWeeklyProduction = createServerFn({ method: "POST" })
       const chunk = ids.slice(i, i + 150);
       const { data: vs, error: vErr } = await supabase
         .from("visits")
-        .select("property_id, status, has_focus, treatment_applied, properties!inner(neighborhood)")
+        .select("property_id, status, has_focus, focus_analysis_status, treatment_applied, visit_deposits(is_positive), properties!inner(neighborhood)")
         .in("agent_id", chunk)
         .gte("visit_date", start)
         .lte("visit_date", end);
@@ -453,7 +454,9 @@ export const getTeamWeeklyProduction = createServerFn({ method: "POST" })
       if (v.status === "visited") row.visited += 1;
       else if (v.status === "closed") row.closed += 1;
       else if (v.status === "refused") row.refused += 1;
-      if (v.has_focus) row.foci += 1;
+      // "Focos" por bairro = SÓ positivos confirmados pelo laboratório
+      // (antes contava qualquer has_focus). Regra de domínio, 08/12/2026.
+      if (classifyFocusVisit(v as any) === "positive") row.foci += 1;
       if (v.treatment_applied) row.treated += 1;
     }
     const neighborhoods = [...byHood.values()]
