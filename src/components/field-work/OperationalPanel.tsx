@@ -233,6 +233,10 @@ export function OperationalPanel({ session, onCloseSessionRoute }: Props) {
   // Cross-day: visitas do bloco/ciclo inteiro para status por imóvel na lista
   // (última visita "de sempre" no ciclo — corrige imóveis trabalhados em dias
   // anteriores que apareciam como "Pendente" só por não terem visita hoje).
+  // O select inclui `focus_analysis_status` + `visit_deposits(is_positive)` para
+  // o mapa distinguir foco positivo confirmado de foco "em análise" (regra de
+  // domínio, Gustavo 08/12/2026): sem isso a linha remota sobrescreveria a local
+  // no merge abaixo e todo foco encontrado apareceria como positivo no mapa.
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -245,7 +249,7 @@ export function OperationalPanel({ session, onCloseSessionRoute }: Props) {
         name: "visits",
         remote: () =>
           supabase.from("visits")
-            .select("id, property_id, status, has_focus, visit_date, is_recovery, cycle_id, agent_id")
+            .select("id, property_id, status, has_focus, focus_analysis_status, visit_date, is_recovery, cycle_id, agent_id, visit_deposits(is_positive)")
             .in("property_id", propIds)
             .order("visit_date", { ascending: true }) as any,
         filter: (v) => propIds.includes(String(v.property_id)),

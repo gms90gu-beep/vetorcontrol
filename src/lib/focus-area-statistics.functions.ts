@@ -9,6 +9,8 @@ type FocusAreaRow = {
   area: string;
   focusEvents: number;
   focusProperties: number;
+  pendingFocusEvents: number;
+  pendingFocusProperties: number;
   visitedProperties: number;
   positivityRate: number;
 };
@@ -20,6 +22,8 @@ export interface FocusAreaStatistics {
   totals: {
     focusEvents: number;
     focusProperties: number;
+    pendingFocusEvents: number;
+    pendingFocusProperties: number;
     visitedProperties: number;
     positivityRate: number;
     areasWithFocus: number;
@@ -32,6 +36,8 @@ export interface FocusAreaStatistics {
 const EMPTY_TOTALS = {
   focusEvents: 0,
   focusProperties: 0,
+  pendingFocusEvents: 0,
+  pendingFocusProperties: 0,
   visitedProperties: 0,
   positivityRate: 0,
   areasWithFocus: 0,
@@ -59,6 +65,25 @@ async function fetchRowsByIds(
     rows.push(...(data || []));
   }
   return rows;
+}
+
+/**
+ * Classificação canônica do foco de uma visita (regra de domínio, Gustavo 08/12/2026):
+ * um foco só conta como positivo depois que o supervisor lança o resultado do
+ * laboratório (`focus_analysis_status = 'positive'`) ou quando há um depósito
+ * vinculado com `is_positive = true`. Enquanto está "em análise" (pending, ou sem
+ * resultado lançado) o foco NÃO é positivo nem negativo e não pode alimentar
+ * estatísticas de positividade — ele vai para a categoria separada "em análise".
+ * O mesmo critério vive em `src/lib/confirmed-focus.ts` e em `shift-validation.ts`
+ * (PR #56); a regra do servidor está na migration 0012.
+ */
+type FocusClassification = "positive" | "pending" | "none";
+function classifyFocus(visit: any): FocusClassification {
+  if (visit?.has_focus !== true) return "none";
+  if (visit?.focus_analysis_status === "positive") return "positive";
+  const deposits = Array.isArray(visit?.visit_deposits) ? visit.visit_deposits : [];
+  if (deposits.some((d: any) => d?.is_positive === true)) return "positive";
+  return "pending";
 }
 
 export const getFocusAreaStatistics = createServerFn({ method: "POST" })
@@ -143,7 +168,7 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
     for (let offset = 0; ; offset += PAGE_SIZE) {
       let query = db
         .from("visits")
-        .select("agent_id, property_id, cycle_id, visit_date, has_focus")
+        .select("id, agent_id, property_id, cycle_id, visit_date, has_focus, focus_analysis_status, visit_deposits(is_positive)")
         .in("agent_id", agentIds)
         .gte("visit_date", periodStart)
         .lte("visit_date", periodEnd)
@@ -185,7 +210,7 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
       : [];
     const areaById = new Map(areas.map((area: any) => [area.id, area]));
 
-    type Bucket = { events: number; focusPropertyIds: Set<string>; visitedPropertyIds: Set<string> };
+    type Bucket = { events: number; focusPropertyIds: Set<string>; visitedPropertyIds: Set<string>; pendingEvents: number; pendingFocusPropertyIds: Set<string> };
     const areaBuckets = new Map<string, Bucket & { name: string }>();
     const neighborhoodBuckets = new Map<string, Bucket & { areaId: string; area: string; neighborhood: string }>();
     const monthBuckets = new Map<string, { year: number; month: number; events: number; focusPropertyIds: Set<string> }>();
@@ -215,6 +240,8 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
         events: 0,
         focusPropertyIds: new Set<string>(),
         visitedPropertyIds: new Set<string>(),
+        pendingEvents: 0,
+        pendingFocusPropertyIds: new Set<string>(),
       }));
       const neighborhoodKey = areaId + "::" + neighborhood;
       const neighborhoodBucket = getBucket(neighborhoodBuckets, neighborhoodKey, () => ({
@@ -224,12 +251,15 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
         events: 0,
         focusPropertyIds: new Set<string>(),
         visitedPropertyIds: new Set<string>(),
+        pendingEvents: 0,
+        pendingFocusPropertyIds: new Set<string>(),
       }));
 
       areaBucket.visitedPropertyIds.add(propertyId);
       neighborhoodBucket.visitedPropertyIds.add(propertyId);
 
-      if (visit.has_focus === true) {
+      const focusClass = classifyFocus(visit);
+      if (focusClass === "positive") {
         areaBucket.events += 1;
         areaBucket.focusPropertyIds.add(propertyId);
         neighborhoodBucket.events += 1;
@@ -248,6 +278,11 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
           monthBucket.events += 1;
           monthBucket.focusPropertyIds.add(propertyId);
         }
+      } else if (focusClass === "pending") {
+        areaBucket.pendingEvents += 1;
+        areaBucket.pendingFocusPropertyIds.add(propertyId);
+        neighborhoodBucket.pendingEvents += 1;
+        neighborhoodBucket.pendingFocusPropertyIds.add(propertyId);
       }
     }
 
@@ -257,6 +292,8 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
       return {
         focusEvents: bucket.events,
         focusProperties,
+        pendingFocusEvents: bucket.pendingEvents,
+        pendingFocusProperties: bucket.pendingFocusPropertyIds.size,
         visitedProperties,
         positivityRate: visitedProperties ? Math.round((focusProperties / visitedProperties) * 1000) / 10 : 0,
       };
@@ -272,7 +309,9 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
       .sort((a, b) => b.focusProperties - a.focusProperties || b.focusEvents - a.focusEvents);
 
     const totalEvents = byArea.reduce((sum, row) => sum + row.focusEvents, 0);
-    const totalFocusProperties = new Set(visits.filter((visit) => visit.has_focus === true).map((visit) => String(visit.property_id))).size;
+    const totalFocusProperties = new Set(visits.filter((visit) => classifyFocus(visit) === "positive").map((visit) => String(visit.property_id))).size;
+    const totalPendingEvents = byArea.reduce((sum, row) => sum + row.pendingFocusEvents, 0);
+    const totalPendingFocusProperties = new Set(visits.filter((visit) => classifyFocus(visit) === "pending").map((visit) => String(visit.property_id))).size;
     const totalVisitedProperties = new Set(visits.map((visit) => String(visit.property_id))).size;
     const monthlyTrend = Array.from(monthBuckets.entries())
       .sort(([a], [b]) => a.localeCompare(b))
@@ -288,6 +327,8 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
       totals: {
         focusEvents: totalEvents,
         focusProperties: totalFocusProperties,
+        pendingFocusEvents: totalPendingEvents,
+        pendingFocusProperties: totalPendingFocusProperties,
         visitedProperties: totalVisitedProperties,
         positivityRate: totalVisitedProperties ? Math.round((totalFocusProperties / totalVisitedProperties) * 1000) / 10 : 0,
         areasWithFocus: byArea.filter((row) => row.focusProperties > 0).length,

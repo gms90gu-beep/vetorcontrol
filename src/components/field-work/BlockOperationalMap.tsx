@@ -22,6 +22,8 @@ type Visit = {
   status?: string | null;
   has_focus?: boolean | null;
   visit_date?: string | null;
+  focus_analysis_status?: string | null;
+  visit_deposits?: Array<{ is_positive?: boolean | null }> | null;
 };
 
 type FilterKey =
@@ -42,6 +44,7 @@ const FILTERS: { key: FilterKey; label: string }[] = [
 
 const LEGEND = [
   { color: MARKER_COLORS.focus, label: "Foco positivo" },
+  { color: MARKER_COLORS.focus_found, label: "Foco em análise" },
   { color: MARKER_COLORS.refused, label: "Fechada/Recusada" },
   { color: MARKER_COLORS.clean, label: "Visitado" },
   { color: MARKER_COLORS.pendency, label: "Pendente" },
@@ -59,8 +62,23 @@ interface Props {
   loading?: boolean;
 }
 
+/**
+ * Regra de domínio (Gustavo, 08/12/2026): um foco só é "positivo" depois que o
+ * supervisor lança o resultado do laboratório (`focus_analysis_status = 'positive')
+ * ou há um depósito vinculado com `is_positive = true`. Enquanto está "em análise"
+ * o foco não é positivo nem negativo — aparece com rótulo e cor próprios
+ * (`focus_found`, "Foco em análise"). Sem status lançado (dados legados), um foco
+ * encontrado também é tratado como "em análise", nunca como positivo.
+ * O mesmo critério vive em `src/lib/confirmed-focus.ts` e em `shift-validation.ts`
+ * (PR #56); a regra do servidor está na migration 0012.
+ */
 function classify(p: Property, v?: Visit): { status: MarkerStatus; label: string } {
-  if (v?.has_focus) return { status: "focus", label: "Foco positivo" };
+  if (v?.has_focus) {
+    if (v.focus_analysis_status === "positive") return { status: "focus", label: "Foco positivo" };
+    if (Array.isArray(v.visit_deposits) && v.visit_deposits.some((d) => d?.is_positive === true))
+      return { status: "focus", label: "Foco positivo" };
+    return { status: "focus_found", label: "Foco em análise" };
+  }
   if ((p.type || "").toUpperCase() === "PE" || (p.type || "").toLowerCase() === "strategic_point")
     return { status: "strategic", label: "Ponto Estratégico" };
   if (v?.status === "refused") return { status: "refused", label: "Recusada" };
