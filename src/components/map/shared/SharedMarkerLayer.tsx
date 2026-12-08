@@ -12,6 +12,9 @@ export type SharedMarkerPoint = {
   lng: number;
   status?: MarkerStatus;
   // Para classificação automática quando status não é informado
+  has_confirmed_positive_focus?: boolean | null;
+  has_focus_found?: boolean | null;
+  /** @deprecated ver classifyProperty — legado, tratado como foco em análise. */
   had_previous_focus?: boolean | null;
   has_pendency?: boolean | null;
   type?: string | null;
@@ -50,6 +53,8 @@ export function SharedMarkerLayer({
         const cls = p.status
           ? { color: MARKER_COLORS[p.status], label: p.status }
           : classifyProperty({
+              has_confirmed_positive_focus: p.has_confirmed_positive_focus,
+              has_focus_found: p.has_focus_found,
               had_previous_focus: p.had_previous_focus,
               has_pendency: p.has_pendency,
               type: p.type,

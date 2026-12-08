@@ -123,7 +123,7 @@ export interface GeorefAuditResult {
     latitude: number | null;
     longitude: number | null;
     geocoded_at: string | null;
-    has_focus: boolean;
+    has_confirmed_focus: boolean;
     has_pendency: boolean;
     status: "valid" | "missing" | "invalid" | "duplicated";
   }>;
@@ -216,7 +216,10 @@ export const getGeorefAudit = createServerFn({ method: "POST" })
     // Visits & focos (positives) for focus/pendency annotation + agent ranking
     const propIds = scoped.map((p: any) => p.id);
     const visits = propIds.length ? await readAllQueryPages<any>(supabase.from("visits").select("*,visit_deposits(is_positive)").in("property_id", propIds as string[]).order("id")) : [];
-    const focusByProp = new Set<string>(visits.filter((v) => v.focus_analysis_status === "positive" || (!v.focus_analysis_status && v.visit_deposits?.some((d: any) => d.is_positive))).map((v) => v.property_id));
+    // Já canônico (PR #57): só foco CONFIRMADO pelo laboratório (status
+    // 'positive' ou depósito is_positive). Nome explícito para ninguém
+    // confundir com "foco encontrado" (has_focus) no futuro.
+    const confirmedFocusByProp = new Set<string>(visits.filter((v) => v.focus_analysis_status === "positive" || (!v.focus_analysis_status && v.visit_deposits?.some((d: any) => d.is_positive))).map((v) => v.property_id));
     const pendencies = propIds.length ? await readAllQueryPages<any>(supabase.from("property_pendencies").select("property_id, current_status, last_attempt_at, resolved_at").in("property_id", propIds as string[]).order("id")) : [];
     const pendByProp = new Map<string, any>();
     for (const p of pendencies) {
@@ -278,7 +281,7 @@ export const getGeorefAudit = createServerFn({ method: "POST" })
         longitude: p.longitude,
         geocoded_at: p.geocoded_at,
         geocoded_by: p.geocoded_by,
-        has_focus: focusByProp.has(p.id),
+        has_confirmed_focus: confirmedFocusByProp.has(p.id),
         has_pendency: pendByProp.has(p.id),
         status,
       };
@@ -536,7 +539,7 @@ export const getGeorefAudit = createServerFn({ method: "POST" })
           block_number: r.block_number,
         });
       } else if (r.status === "missing") {
-        if (r.has_focus) {
+        if (r.has_confirmed_focus) {
           alerts.push({
             id: `focus_${r.id}`,
             kind: "focus_no_gps",
