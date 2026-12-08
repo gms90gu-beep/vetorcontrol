@@ -69,7 +69,7 @@ export function OperationalDashboard() {
         const links = permittedIds.length ? await readAllQueryPages<any>(supabase.from("agents").select("id,profile_id").in("profile_id", permittedIds).order("id")) : [];
         const visitIds = [...permittedIds, ...links.map((r) => r.id)];
         const [vs, records, cs, ws, pends, active] = await Promise.all([
-          visitIds.length ? readAllQueryPages<any>(supabase.from("visits").select("*,visit_deposits(is_positive)").in("agent_id", visitIds).order("id")) : [],
+          visitIds.length ? readAllQueryPages<any>(supabase.from("visits").select("*,visit_deposits(is_positive, quantity, focus_found)").in("agent_id", visitIds).order("id")) : [],
           permittedIds.length ? readAllQueryPages<any>(supabase.from("daily_work_records").select("*").in("agent_id", permittedIds).order("id")) : [],
           readAllQueryPages<any>(supabase.from("cycles").select("id,name,year,number").order("id")),
           readAllQueryPages<any>(supabase.from("weeks").select("id,number,cycle_id,start_date,end_date").order("id")),
