@@ -1,5 +1,6 @@
 import { blockProductionCounts } from "@/lib/block-production-counts";
 import { useState, useEffect, useCallback } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import { safeGetUser } from "@/lib/offline/safe-auth";
 import {
@@ -628,6 +629,7 @@ export function DailyWorkCloser({
   userRole 
 }: DailyWorkCloserProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const navigate = useNavigate();
   const [showSummary, setShowSummary] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [agent, setAgent] = useState<any>(null);
@@ -926,6 +928,38 @@ export function DailyWorkCloser({
         // Continue même se sync falhar - não bloqueia
       }
       
+      // 🆕 NOVO: Hidratar depósitos do servidor antes de validar (focos).
+      // As visitas já são hidratadas por loadOpenDayCloseContext, mas os
+      // depósitos (visit_deposits) não — um resultado de laboratório já
+      // lançado pelo supervisor em "Amostras e resultados" não aparecia no
+      // Dexie local e a validação bloqueava o encerramento com dado
+      // desatualizado (falso FOCI_WITHOUT_DEPOSIT). Offline,
+      // listRemoteOrCache cai para o cache local; falha aqui não bloqueia.
+      console.log("[PRE_CLOSE_SYNC] Hidratando depósitos (focos)...");
+      try {
+        if (isOnline()) {
+          const dayVisitIds = (closeContext.visits || [])
+            .map((v: any) => v.id)
+            .filter(Boolean);
+          if (dayVisitIds.length > 0) {
+            const dayVisitIdSet = new Set(dayVisitIds);
+            await listRemoteOrCache<any>({
+              name: "visit_deposits",
+              remote: () =>
+                supabase
+                  .from("visit_deposits")
+                  .select("*")
+                  .in("visit_id", dayVisitIds) as any,
+              filter: (d: any) => dayVisitIdSet.has(d.visit_id),
+            });
+            console.log(`[PRE_CLOSE_SYNC_COMPLETE] ${dayVisitIds.length} visita(s) — depósitos hidratados`);
+          }
+        }
+      } catch (hydrateErr) {
+        console.warn("[PRE_CLOSE_SYNC_ERROR] Hidratação de depósitos falhou — validando com cache local", hydrateErr);
+        // Continua com o cache local — não bloqueia o encerramento
+      }
+
       // 🆕 NOVO: Cleanup de visitas órfãs
       console.log("[PRE_CLOSE_CLEANUP] Limpando visitas órfãs...");
       const cleanedCount = await cleanupOrphanVisits(user.id, closeContext.target.workDate);
@@ -1036,6 +1070,44 @@ export function DailyWorkCloser({
     console.log("[DAY_CLOSE_ALLOWED]", { reason: "warnings_acknowledged", role: userRole });
     setShowValidation(false);
     await handleCloseDay();
+  };
+
+  // Detalhe de um issue de foco (FOCI_WITHOUT_DEPOSIT / FOCI_PENDING_LAB_RESULT):
+  // lista os imóveis afetados com atalho "Ver imóvel". O ShiftIssue já
+  // carrega `detail` com visit_id/property_id/número do imóvel.
+  const renderFocusIssueDetail = (issue: any) => {
+    const items = Array.isArray(issue?.detail) ? issue.detail : [];
+    if (items.length === 0) return null;
+    return (
+      <div className="space-y-1.5 border-t border-slate-200 pt-2">
+        {items.map((d: any) => (
+          <div
+            key={d.visit_id || d.property_id}
+            className="flex items-center justify-between gap-2 rounded bg-white/70 px-2 py-1.5 text-[11px]"
+          >
+            <span className="font-semibold truncate">
+              {d.property_label || `Imóvel ${d.property_number ?? ""}`}
+              {d.street ? ` — ${d.street}` : ""}
+              {d.deposit_types?.length ? ` · ${d.deposit_types.join(", ")}` : ""}
+            </span>
+            {d.property_id && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-6 shrink-0 px-2 text-[10px]"
+                onClick={() => {
+                  setShowValidation(false);
+                  navigate({ to: "/property/$propertyId", params: { propertyId: d.property_id } });
+                }}
+              >
+                Ver imóvel
+              </Button>
+            )}
+          </div>
+        ))}
+      </div>
+    );
   };
 
 
@@ -3050,6 +3122,12 @@ export function DailyWorkCloser({
                               </p>
                             </div>
                           )}
+                          {i.code === "FOCI_WITHOUT_DEPOSIT" && (
+                            <p className="text-[11px] opacity-80">
+                              O resultado do laboratório já foi lançado como positivo? Confira em Amostras e resultados — o lançamento é feito pelo supervisor da equipe.
+                            </p>
+                          )}
+                          {renderFocusIssueDetail(i)}
 
                         </div>
                       ))}
@@ -3074,6 +3152,12 @@ export function DailyWorkCloser({
                                 A jornada poderá ser retomada posteriormente do último imóvel trabalhado.
                               </p>
                             )}
+                            {i.code === "FOCI_PENDING_LAB_RESULT" && (
+                              <p className="text-[11px] opacity-80 mt-0.5">
+                                O encerramento não será bloqueado por coletas aguardando resultado do laboratório.
+                              </p>
+                            )}
+                            {renderFocusIssueDetail(i)}
                           </div>
                         </div>
                       ))}

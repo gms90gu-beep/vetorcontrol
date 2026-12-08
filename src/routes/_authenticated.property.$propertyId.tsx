@@ -1412,7 +1412,7 @@ function PropertyVisitPage() {
                           <tr className="bg-slate-50/50 border-y border-slate-100">
                             <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Tipo</th>
                             <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Qtd</th>
-                            <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">Foco</th>
+                            <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">Foco (coleta)</th>
                             <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">Trat</th>
                             <th className="p-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">Elim</th>
                           </tr>
@@ -1457,6 +1457,11 @@ function PropertyVisitPage() {
                                 >
                                   {deposit.focusFound && <CheckCircle2 className="h-4 w-4" />}
                                 </button>
+                                {deposit.positive && (
+                                  <span className="mt-1 inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-black uppercase tracking-wide text-emerald-700">
+                                    Positivo (lab.)
+                                  </span>
+                                )}
                               </td>
                               <td className="p-4 text-center">
                                 <button

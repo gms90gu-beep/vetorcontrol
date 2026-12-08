@@ -131,17 +131,60 @@ export async function runShiftValidation(
     });
   }
 
-  // Focos declarados sem depósito
-  const positiveVisits = visits.filter((v) => v.has_focus);
-  const focosSemDeposito = positiveVisits.filter(
-    (v) => !linkedDeposits.some((d) => d.visit_id === v.id && d.is_positive),
+  // Focos: marcar foco na visita só afirma que um foco foi ENCONTRADO
+  // naquele imóvel. O foco fica "em análise" até o resultado do laboratório
+  // (outra equipe, pode levar dias) e só depois conta como positivo ou
+  // negativo — regra confirmada pelo Gustavo em 08/12/2026. Por isso:
+  //  - status "pending" (ou ausente, sem depósito positivo) → AVISO, não bloqueia;
+  //  - "negative" / "inconclusive" → foco resolvido, sem issue;
+  //  - "positive" sem depósito positivo vinculado → ERRO (inconsistência real).
+  const propById = new Map(propsInScope.map((p: any) => [p.id, p]));
+  const focusStatusOf = (v: any): "pending" | "positive" | "negative" | "inconclusive" => {
+    const s = String(v.focus_analysis_status ?? "").toLowerCase();
+    if (s === "positive" || s === "negative" || s === "inconclusive") return s;
+    // Sem status gravado: mesma regra do servidor (RPC record_focus_result)
+    // e de management-metrics — depósito positivo já lançado implica
+    // positivo; senão, o foco segue pendente (em análise).
+    if (linkedDeposits.some((d) => d.visit_id === v.id && d.is_positive)) return "positive";
+    return "pending";
+  };
+  const focusDetailOf = (v: any) => {
+    const p: any = propById.get(v.property_id);
+    const depositTypes = linkedDeposits
+      .filter((d) => d.visit_id === v.id && d.type_code)
+      .map((d) => String(d.type_code));
+    return {
+      visit_id: v.id,
+      property_id: v.property_id ?? null,
+      property_number: p?.number ?? null,
+      property_label: p ? `Imóvel ${p.number ?? ""}`.trim() : null,
+      street: p?.street ?? p?.address ?? null,
+      deposit_types: Array.from(new Set(depositTypes)),
+    };
+  };
+  const focusVisits = visits.filter((v) => v.has_focus);
+  const confirmedPositiveWithoutDeposit = focusVisits.filter(
+    (v) =>
+      focusStatusOf(v) === "positive" &&
+      !linkedDeposits.some((d) => d.visit_id === v.id && d.is_positive),
   );
-  if (focosSemDeposito.length > 0) {
+  if (confirmedPositiveWithoutDeposit.length > 0) {
     issues.push({
       code: "FOCI_WITHOUT_DEPOSIT",
       severity: "error",
-      message: `${focosSemDeposito.length} foco(s) positivo(s) sem depósito registrado.`,
-      count: focosSemDeposito.length,
+      message: `${confirmedPositiveWithoutDeposit.length} foco(s) positivo(s) sem depósito registrado.`,
+      count: confirmedPositiveWithoutDeposit.length,
+      detail: confirmedPositiveWithoutDeposit.map(focusDetailOf),
+    });
+  }
+  const pendingFocusVisits = focusVisits.filter((v) => focusStatusOf(v) === "pending");
+  if (pendingFocusVisits.length > 0) {
+    issues.push({
+      code: "FOCI_PENDING_LAB_RESULT",
+      severity: "warning",
+      message: `${pendingFocusVisits.length} foco(s) aguardando resultado do laboratório.`,
+      count: pendingFocusVisits.length,
+      detail: pendingFocusVisits.map(focusDetailOf),
     });
   }
 
