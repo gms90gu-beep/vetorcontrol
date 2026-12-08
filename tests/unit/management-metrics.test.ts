@@ -21,6 +21,18 @@ describe("management production definitions", () => {
     ];
     expect(visitActivity(visits)).toMatchObject({ visits: 7, uniqueProperties: 6, workedVisits: 5, closedVisits: 1, refusedVisits: 1, positive: 2, pending: 1, negative: 1, inconclusive: 1 });
   });
+  it("counts found foci by deposit unit, not by visit (1 foco = 1 unidade)", () => {
+    const visits = [
+      { id: "1", property_id: "p1", status: "visited", has_focus: true, sample_collected: true, focus_analysis_status: "pending",
+        visit_deposits: [{ type_code: "B", quantity: 2, focus_found: true }, { type_code: "C", quantity: 1, focus_found: true }] },
+      // Foco encontrado sem depósito identificado conta como 1 unidade.
+      { id: "2", property_id: "p2", status: "visited", has_focus: true, sample_collected: true, focus_analysis_status: "pending" },
+      { id: "3", property_id: "p3", status: "visited" },
+    ];
+    // found = 3 (visita 1: 2 B + 1 C) + 1 (visita 2, sem depósito identificado) = 4.
+    // positive e pending continuam POR VISITA (coletas/análises, não focos).
+    expect(visitActivity(visits)).toMatchObject({ visits: 3, found: 4, positive: 0, pending: 2 });
+  });
   it("keeps future work and old paused sessions apart from today's activity", () => {
     expect(sessionActivity([{ session_date: "2026-10-12", status: "active" }, { session_date: "2026-10-10", status: "paused" }], "2026-10-11"))
       .toEqual({ hasAnyToday: false, hasOpenSession: true, hasFuture: true });

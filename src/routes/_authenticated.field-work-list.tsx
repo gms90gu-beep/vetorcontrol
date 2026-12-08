@@ -1,5 +1,5 @@
 import { readVisitSessions } from "@/lib/offline/visit-sessions";
-import { classifyFocusVisit } from "@/lib/confirmed-focus";
+import { classifyFocusVisit, countConfirmedFoci } from "@/lib/confirmed-focus";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { blockManagersGuard } from "@/lib/role-guards";
 import { resolveCycleWeek, getEpiWeek } from "@/lib/cycle-week";
@@ -612,7 +612,8 @@ function FieldWorkListPage() {
             visit_deposits (
               id,
               is_positive,
-              is_treated
+              is_treated,
+              quantity
             )
           `;
 
@@ -999,7 +1000,15 @@ function FieldWorkListPage() {
   const workedCount = properties.filter(p => ["visited", "closed", "refused", "abandoned"].includes(p.status)).length;
   const closedCount = properties.filter(p => p.status === "closed").length;
   const refusedCount = properties.filter(p => p.status === "refused").length;
-  const focusCount = properties.filter(p => p.has_positive_focus).length;
+  // 1 foco = 1 unidade de depósito com foco confirmado (Σ quantity dos
+  // depósitos positivos da última visita de cada imóvel). Imóvel com foco
+  // confirmado mas sem depósito positivo identificado (legado) conta como 1
+  // unidade. Alimenta o `stats.focus` do boletim PDF ("Focos positivos").
+  const focusCount = properties.reduce((acc: number, p: any) => {
+    if (!p.has_positive_focus) return acc;
+    const units = countConfirmedFoci(p.latest_visit?.visit_deposits || []);
+    return acc + (units > 0 ? units : 1);
+  }, 0);
   const treatedCount = properties.filter(p => p.treatment_applied).length;
   const treatedDepositsCount = properties.reduce((acc, p) => acc + (p.latest_visit?.treated_deposits || 0), 0);
   const larvicideUsed = properties.reduce((acc, p) => acc + (Number(p.latest_visit?.treatment_amount) || 0), 0);

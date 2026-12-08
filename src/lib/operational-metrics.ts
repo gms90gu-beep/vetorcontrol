@@ -14,7 +14,7 @@
  *   [METRICS_SOURCE]  — { module, source } em cada consulta
  */
 import { supabase } from "@/integrations/supabase/client";
-import { classifyFocusVisit } from "@/lib/confirmed-focus";
+import { classifyFocusVisit, countConfirmedFoci } from "@/lib/confirmed-focus";
 import {
   getOperationalBlockStatus,
   logBlockStatusShared,
@@ -361,9 +361,15 @@ export async function getPropertyMetrics(
     arr.push(d);
     depByVisitId.set(d.visit_id, arr);
   }
-  const positiveFoci = rows.filter(
-    (r: any) => classifyFocusVisit({ ...r, visit_deposits: depByVisitId.get(r.id) || [] }) === "positive",
-  ).length;
+  const positiveFoci = rows.reduce((sum: number, r: any) => {
+    const deps = depByVisitId.get(r.id) || [];
+    if (classifyFocusVisit({ ...r, visit_deposits: deps }) !== "positive") return sum;
+    // 1 foco = 1 unidade de depósito com foco confirmado (Σ quantity dos
+    // depósitos positivos). Visita positiva sem depósito positivo identificado
+    // (legado) conta como 1 unidade.
+    const units = countConfirmedFoci(deps);
+    return sum + (units > 0 ? units : 1);
+  }, 0);
   return {
     source: "visits",
     property_id: input.propertyId,

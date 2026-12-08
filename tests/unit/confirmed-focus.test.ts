@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confirmedFocusVisitIds, classifyFocusVisit, isConfirmedPositiveVisit } from "@/lib/confirmed-focus";
+import { confirmedFocusVisitIds, classifyFocusVisit, isConfirmedPositiveVisit, countConfirmedFoci, countPendingFoci, countFoundFoci } from "@/lib/confirmed-focus";
 import { classifyMapPoint } from "@/lib/map-point-status";
 
 describe("confirmed focus", () => {
@@ -41,5 +41,38 @@ describe("classifyFocusVisit (regra canônica, Gustavo 08/12/2026)", () => {
     expect(classifyFocusVisit({})).toBe("none");
     expect(classifyFocusVisit(null)).toBe("none");
     expect(classifyFocusVisit({ has_focus: false, visit_deposits: [{ is_positive: false }] })).toBe("none");
+  });
+});
+
+describe("countConfirmedFoci / countPendingFoci / countFoundFoci (1 foco = 1 unidade de depósito, Gustavo 08/12/2026)", () => {
+  it("sums quantities of positive deposits, not visits", () => {
+    // Casa com foco no depósito C e no A1 = DOIS focos na mesma visita.
+    expect(countConfirmedFoci([
+      { type_code: "C", quantity: 1, is_positive: true },
+      { type_code: "A1", quantity: 1, is_positive: true },
+    ])).toBe(2);
+    // 2 depósitos tipo B com foco = 2 focos.
+    expect(countConfirmedFoci([{ type_code: "B", quantity: 2, is_positive: true }])).toBe(2);
+    expect(countConfirmedFoci([{ quantity: 2, is_positive: false }])).toBe(0);
+    expect(countConfirmedFoci([])).toBe(0);
+    expect(countConfirmedFoci(null)).toBe(0);
+    expect(countConfirmedFoci(undefined)).toBe(0);
+  });
+  it("counts a legacy positive deposit without focus_found as positive", () => {
+    expect(countConfirmedFoci([{ quantity: 1, is_positive: true, focus_found: null }])).toBe(1);
+  });
+  it("sums quantities of found deposits for pending foci", () => {
+    expect(countFoundFoci([
+      { quantity: 2, focus_found: true },
+      { quantity: 1, focus_found: true },
+    ])).toBe(3);
+    expect(countPendingFoci([
+      { quantity: 2, focus_found: true },
+      { quantity: 1, focus_found: true },
+    ])).toBe(3);
+    expect(countPendingFoci([{ quantity: 1, focus_found: false }])).toBe(0);
+    // Legado: focus_found NULL + is_positive conta como foco encontrado.
+    expect(countFoundFoci([{ quantity: 1, focus_found: null, is_positive: true }])).toBe(1);
+    expect(countPendingFoci([{ quantity: 1, focus_found: null, is_positive: true }])).toBe(1);
   });
 });

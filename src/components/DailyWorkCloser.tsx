@@ -1,5 +1,5 @@
 import { blockProductionCounts } from "@/lib/block-production-counts";
-import { classifyFocusVisit } from "@/lib/confirmed-focus";
+import { classifyFocusVisit, countConfirmedFoci } from "@/lib/confirmed-focus";
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
@@ -244,10 +244,13 @@ async function buildDailySnapshot(
     // Foco positivo = só confirmado pelo laboratório (status 'positive' ou
     // depósito com is_positive). Foco apenas encontrado/em análise NÃO conta
     // aqui — regra de domínio, Gustavo 08/12/2026 (ver confirmed-focus.ts).
+    // 1 foco = 1 unidade de depósito com foco confirmado (Σ quantity dos
+    // depósitos positivos): uma visita pode ter vários focos. `positiveProps`
+    // continua sendo IMÓVEIS distintos com foco confirmado.
     if (classifyFocusVisit({ ...v, visit_deposits: deps }) === "positive") {
-      snap.focusCount++;
       if (v.property_id) positivePropIds.add(v.property_id);
     }
+    snap.focusCount += countConfirmedFoci(deps);
     const q = deps.reduce((a: number, d: any) => a + (Number(d.quantity) || 0), 0);
     snap.depExisting += q;
     snap.depInspected += q;
@@ -1268,10 +1271,11 @@ export function DailyWorkCloser({
             const deps = depByVisit.get(v.id) || [];
             // Mesma regra canônica do snapshot principal: só foco confirmado
             // pelo laboratório conta como positivo (ver confirmed-focus.ts).
+            // 1 foco = 1 unidade de depósito com foco confirmado.
             if (classifyFocusVisit({ ...v, visit_deposits: deps }) === "positive") {
-              rebuilt.focusCount++;
               if (v.property_id) rebuiltPositivePropIds.add(v.property_id);
             }
+            rebuilt.focusCount += countConfirmedFoci(deps);
             const q = deps.reduce((a: number, d: any) => a + (Number(d.quantity) || 0), 0);
             rebuilt.depExisting += q;
             rebuilt.depInspected += q;
@@ -1578,11 +1582,13 @@ export function DailyWorkCloser({
       });
 
       // Reconciliação oficial: agrupamentos por tipo são fonte de verdade
-      // para os TOTAIS DE DEPÓSITOS. `positive_foci` (visitas com foco
-      // confirmado) NÃO é reconciliado com `totalFoci` (quantidade de
-      // depósitos positivos): unidades diferentes — uma visita pode ter 2+
-      // depósitos positivos. A reconciliação antiga sobrescrevia focusCount
-      // com totalFoci e gravava quantidade de depósitos na coluna de visitas.
+      // para os TOTAIS DE DEPÓSITOS. `positive_foci` é a QUANTIDADE de
+      // depósitos positivos (1 foco = 1 unidade de depósito com foco, regra
+      // de domínio Gustavo 08/12/2026): por construção, `focusCount` é igual
+      // ao `totalFoci` (soma de `foci_by_type`). A reconciliação antiga
+      // sobrescrevia focusCount com totalFoci quando as unidades eram
+      // diferentes (visitas × depósitos); hoje as duas colunas contam
+      // unidades de depósito e a igualdade é o invariante esperado.
       const { reconcileIntegrity } = await import("@/lib/daily-integrity");
       const integrity = reconcileIntegrity({
         depByType: {
@@ -2046,9 +2052,11 @@ export function DailyWorkCloser({
         properties_closed: snap.closedCount || stats.closed,
         properties_refused: snap.refusedCount || stats.refused,
         properties_recovered: recoveredCount,
-        // positive_foci = VISITAS com foco confirmado pelo laboratório;
-        // properties_positive = IMÓVEIS distintos com foco confirmado.
-        // Foco em análise NÃO entra aqui (regra de domínio, 08/12/2026).
+        // positive_foci = UNIDADES de depósito com foco confirmado pelo
+        // laboratório (Σ quantity dos depósitos positivos = soma de
+        // foci_by_type); properties_positive = IMÓVEIS distintos com foco
+        // confirmado. Foco em análise NÃO entra aqui (regra de domínio,
+        // 08/12/2026).
         properties_positive: snap.positiveProps,
         deposits_existing: snap.depExisting,
         deposits_inspected: snap.depInspected,

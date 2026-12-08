@@ -1,6 +1,6 @@
 import { safeGetUser } from "@/lib/offline/safe-auth";
 import { blockProductionCounts } from "@/lib/block-production-counts";
-import { classifyFocusVisit } from "@/lib/confirmed-focus";
+import { classifyFocusVisit, countConfirmedFoci } from "@/lib/confirmed-focus";
 import { listLocal } from "@/lib/offline/repos";
 import { flushMutations } from "@/lib/offline/sync";
 import { useEffect, useState } from "react";
@@ -116,22 +116,26 @@ export function OpenSessionModal({ open, session, cycleLabel, weekLabel, onConti
       // Depósitos positivos (is_positive) — necessários para classificar o
       // foco quando o status da visita ainda não reflete o resultado do laboratório.
       let deposits = 0;
-      const positiveDepositVisitIds = new Set<string>();
+      const depByVisit = new Map<string, any[]>();
       if (visits?.length) {
         const ids = visits.map((v: any) => v.id);
         const { data: depRows } = await supabase
           .from("visit_deposits")
-          .select("visit_id, is_positive")
+          .select("visit_id, is_positive, quantity")
           .in("visit_id", ids);
         deposits = (depRows || []).length;
         for (const d of depRows || []) {
-          if (d.is_positive) positiveDepositVisitIds.add(d.visit_id);
+          const arr = depByVisit.get(d.visit_id) || [];
+          arr.push(d);
+          depByVisit.set(d.visit_id, arr);
         }
       }
 
       // "Focos (+)" = SÓ positivos confirmados pelo laboratório (status
       // 'positive' ou depósito is_positive). Foco apenas encontrado / em
-      // análise NÃO conta. Regra de domínio, Gustavo 08/12/2026.
+      // análise NÃO conta. 1 foco = 1 unidade de depósito positivo (Σ
+      // quantity); visita positiva sem depósito identificado (legado) conta
+      // como 1 unidade. Regra de domínio, Gustavo 08/12/2026.
       let positive = 0;
       (visits || []).forEach((v: any) => {
         if (v.property_id) {
@@ -139,8 +143,11 @@ export function OpenSessionModal({ open, session, cycleLabel, weekLabel, onConti
           if (v.status === "closed") closedProps.add(v.property_id);
           if (v.status === "refused") refusedProps.add(v.property_id);
         }
-        const deps = positiveDepositVisitIds.has(v.id) ? [{ is_positive: true }] : [];
-        if (classifyFocusVisit({ ...v, visit_deposits: deps }) === "positive") positive += 1;
+        const deps = depByVisit.get(v.id) || [];
+        if (classifyFocusVisit({ ...v, visit_deposits: deps }) === "positive") {
+          const units = countConfirmedFoci(deps);
+          positive += units > 0 ? units : 1;
+        }
         if (v.treatment_amount) larvicide += Number(v.treatment_amount) || 0;
       });
 

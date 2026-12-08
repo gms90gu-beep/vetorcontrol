@@ -55,15 +55,15 @@ export interface IntegrityReconciliation {
  * Reconcilia totais com os agrupamentos por tipo (fonte de verdade).
  * Retorna JSONs sempre completos e o log de auditoria.
  *
- * ATENÇÃO — `totalFoci` NÃO é comparável com `focusCount` (visitas com foco
- * confirmado): `totalFoci` é a QUANTIDADE de depósitos positivos somada por
- * tipo, enquanto `focusCount` conta VISITAS. Uma visita pode ter 2+ depósitos
- * positivos, então os dois números divergem legitimamente — por isso a
+ * `totalFoci` É comparável com `focusCount`: os dois contam UNIDADES de
+ * depósito com foco confirmado (1 foco = 1 unidade de depósito com foco,
+ * regra de domínio Gustavo 08/12/2026) — `totalFoci` é a soma de
+ * `fociByType` e `focusCount` é a soma das quantidades dos depósitos
+ * positivos; por construção os dois são iguais. Antes da correção, `focusCount`
+ * contava VISITAS e os números divergiam legitimamente — por isso a
  * reconciliação antiga, que sobrescrevia `focusCount` com `totalFoci`,
- * gravava quantidade de depósitos na coluna de visitas (`positive_foci`) e
- * misturava as duas unidades na mesma coluna (o refresh do servidor, migration
- * 0012, grava contagem de visitas). `totalFoci` segue no retorno só como
- * informação para checagem de consistência no chamador.
+ * misturava as duas unidades na mesma coluna (`positive_foci`). `totalFoci`
+ * segue no retorno como informação para checagem de consistência no chamador.
  */
 export function reconcileIntegrity(params: {
   depByType: Record<string, unknown> | null | undefined;

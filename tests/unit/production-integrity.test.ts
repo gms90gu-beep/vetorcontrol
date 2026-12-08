@@ -17,7 +17,7 @@ vi.mock("@/integrations/supabase/client", async () => {
       daily_work_records: {
         rows: [{
           properties_worked: 3, properties_closed: 1, properties_refused: 1,
-          positive_foci: 1, deposits_inspected: 2,
+          positive_foci: 2, deposits_inspected: 2,
         }],
       },
     },
@@ -35,7 +35,9 @@ describe("production-integrity", () => {
       cycleId: "c1",
       snapshot: {
         workedCount: 3, closedCount: 1, refusedCount: 1, visitedCount: 1,
-        focusCount: 1, depInspected: 2, depByType: {}, fociByType: {}, strategicPointsWorked: 0,
+        // v3 tem UM depósito A1 positivo com quantity 2 = 2 focos (unidades),
+        // não 1 visita — 1 foco = 1 unidade de depósito (Gustavo 08/12/2026).
+        focusCount: 2, depInspected: 2, depByType: {}, fociByType: {}, strategicPointsWorked: 0,
       },
     });
     expect(r.score).toBe(100);

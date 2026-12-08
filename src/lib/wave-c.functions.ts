@@ -1,4 +1,5 @@
 import { validateReportRange, dailyDepositTotal } from "@/lib/management-metrics";
+import { countConfirmedFoci, countFoundFoci } from "@/lib/confirmed-focus";
 import { readManagementProfiles } from "@/lib/management-profiles";
 import { scopeMapPendencies, type MapPendencyScope } from "@/lib/map-pendency-scope";
 import { summarizePendencyCycles } from "@/lib/pendency-summary";
@@ -815,6 +816,9 @@ async function readPropertyMapPoints(data: { from: string; to: string; cycleIds?
 
     const sampleStatesByProp = new Map<string, { pending: number; negative: number; inconclusive: number }>();
     const focusFoundByProp = new Map<string, number>();
+    // Visitas com foco encontrado, por imóvel — SÓ para a recorrência
+    // (foco em 2+ visitas), que continua por visita, não por unidade.
+    const focusFoundVisitsByProp = new Map<string, number>();
     const focusByProp = new Map<string, number>();
     const lastVisitByProp = new Map<string, string>();
     const lastAgentByProp = new Map<string, string>();
@@ -827,7 +831,9 @@ async function readPropertyMapPoints(data: { from: string; to: string; cycleIds?
       visitToProp.set(v.id, v.property_id);
       // Collection/focus occurrence remains historical even when the laboratory result is negative.
       if (v.has_focus || v.sample_collected) {
-        focusFoundByProp.set(v.property_id, (focusFoundByProp.get(v.property_id) ?? 0) + 1);
+        // Recorrência é por VISITA (foco em 2+ visitas no imóvel), não por
+        // unidade de depósito — contador separado (ver `recurrent` abaixo).
+        focusFoundVisitsByProp.set(v.property_id, (focusFoundVisitsByProp.get(v.property_id) ?? 0) + 1);
         const states = sampleStatesByProp.get(v.property_id) ?? { pending: 0, negative: 0, inconclusive: 0 };
         if (v.focus_analysis_status === "negative") states.negative++;
         else if (v.focus_analysis_status === "inconclusive") states.inconclusive++;
@@ -843,19 +849,32 @@ async function readPropertyMapPoints(data: { from: string; to: string; cycleIds?
     }
 
     const depByProp = new Map<string, number>();
+    const depByVisit = new Map<string, any[]>();
     if (visitIds.length > 0) {
       const visitIdChunks: string[][] = [];
       for (let index = 0; index < visitIds.length; index += 150) {
         visitIdChunks.push(visitIds.slice(index, index + 150));
       }
       const depResults = [];
-      for (const ids of visitIdChunks) depResults.push({ data: await readAllQueryPages(supabaseAdmin.from("visit_deposits").select("visit_id, is_positive").in("visit_id", ids).order("id")), error: null });
+      for (const ids of visitIdChunks) depResults.push({ data: await readAllQueryPages(supabaseAdmin.from("visit_deposits").select("visit_id, is_positive, quantity, focus_found").in("visit_id", ids).order("id")), error: null });
 
       const deps = depResults.flatMap((result) => result.data ?? []);
       for (const d of deps) {
+        const arr = depByVisit.get(d.visit_id) || [];
+        arr.push(d);
+        depByVisit.set(d.visit_id, arr);
         if (d.is_positive) positiveVisitIds.add(d.visit_id);
         const pid = visitToProp.get(d.visit_id);
         if (pid) depByProp.set(pid, (depByProp.get(pid) ?? 0) + 1);
+      }
+      // Unidades de depósito com foco encontrado, por imóvel (1 foco = 1
+      // unidade). Visita com foco encontrado mas sem depósito identificado
+      // conta como 1 unidade — o foco existe, só não foi identificado.
+      for (const v of visits) {
+        if (v.has_focus || v.sample_collected) {
+          const units = countFoundFoci(depByVisit.get(v.id) || []);
+          focusFoundByProp.set(v.property_id, (focusFoundByProp.get(v.property_id) ?? 0) + (units > 0 ? units : 1));
+        }
       }
     }
 
@@ -871,7 +890,11 @@ async function readPropertyMapPoints(data: { from: string; to: string; cycleIds?
     }
     for (const visitId of positiveVisitIds) {
       const propertyId = visitToProp.get(visitId);
-      if (propertyId) focusByProp.set(propertyId, (focusByProp.get(propertyId) ?? 0) + 1);
+      if (!propertyId) continue;
+      // 1 foco = 1 unidade de depósito positivo. Visita positiva sem depósito
+      // positivo identificado (legado) conta como 1 unidade.
+      const units = countConfirmedFoci(depByVisit.get(visitId) || []);
+      focusByProp.set(propertyId, (focusByProp.get(propertyId) ?? 0) + (units > 0 ? units : 1));
     }
 
     // agent_id (em visits e boletins_rg) referencia profiles.id
@@ -902,7 +925,8 @@ async function readPropertyMapPoints(data: { from: string; to: string; cycleIds?
       const focusFound = focusFoundByProp.get(p.id) ?? 0;
       const foci = focusByProp.get(p.id) ?? 0;
       const pend = pendingByProp.get(p.id) ?? 0;
-      const recurrent = focusFound >= 2;
+      // Recorrência = foco em 2+ VISITAS no imóvel (não unidades de depósito).
+      const recurrent = (focusFoundVisitsByProp.get(p.id) ?? 0) >= 2;
       const isPe = p.type === "strategic_point";
       const score = foci * 3 + Math.max(0, focusFound - foci) * 2 + pend * 2 + (recurrent ? 2 : 0) + (isPe ? 1 : 0);
       return {

@@ -1,4 +1,5 @@
 /** Shared read-only definitions for managerial dashboards and official production. */
+import { countFoundFoci } from "@/lib/confirmed-focus";
 export function isClosedDaily(record: any): boolean {
   return record.status === "completed" && !!record.end_time;
 }
@@ -12,12 +13,22 @@ export function productionTotals(records: any[]) {
 export function visitActivity(visits: any[]) {
   const unique = new Set(visits.map((v) => v.property_id || v.id));
   const positive = (v: any) => v.focus_analysis_status === "positive" || (!v.focus_analysis_status && (v.visit_deposits || []).some((d: any) => d.is_positive));
-  const found = visits.filter((v) => v.has_focus || v.sample_collected || positive(v));
+  // "Focos encontrados" (OperationalDashboard) conta UNIDADES de depósito com
+  // foco (1 foco = 1 unidade): Σ quantity dos depósitos com focus_found.
+  // Visita com foco encontrado mas sem depósito identificado conta como 1
+  // unidade. `positive` ("Coletas positivas") e `pending` ("Análises
+  // pendentes") continuam POR VISITA — são contagens de coletas/análises,
+  // não de focos (ver confirmed-focus.ts).
+  const foundUnits = visits.reduce((sum, v) => {
+    if (!(v.has_focus || v.sample_collected || positive(v))) return sum;
+    const units = countFoundFoci(v.visit_deposits || []);
+    return sum + (units > 0 ? units : 1);
+  }, 0);
   return { visits: visits.length, uniqueProperties: unique.size,
     workedVisits: visits.filter((v) => v.status === "visited").length,
     closedVisits: visits.filter((v) => v.status === "closed").length,
     refusedVisits: visits.filter((v) => v.status === "refused").length,
-    found: found.length, positive: visits.filter(positive).length,
+    found: foundUnits, positive: visits.filter(positive).length,
     pending: visits.filter((v) => v.sample_collected && (!v.focus_analysis_status || v.focus_analysis_status === "pending") && !positive(v)).length,
     negative: visits.filter((v) => v.focus_analysis_status === "negative").length,
     inconclusive: visits.filter((v) => v.focus_analysis_status === "inconclusive").length };

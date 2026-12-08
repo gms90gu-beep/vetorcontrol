@@ -952,7 +952,9 @@ function PropertyVisitPage() {
     if (!d.selected) return acc;
     return {
       found: acc.found + (Number(d.quantity) || 0),
-      positive: acc.positive + (d.positive ? 1 : 0),
+      // 1 foco = 1 unidade de depósito com foco (Σ quantity dos depósitos
+      // positivos) — mesma unidade de `foci_by_type` (ver confirmed-focus.ts).
+      positive: acc.positive + (d.positive ? (Number(d.quantity) || 0) : 0),
       treated: acc.treated + (d.treated ? 1 : 0),
       eliminated: acc.eliminated + (d.eliminated ? 1 : 0)
     };

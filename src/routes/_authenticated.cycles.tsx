@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { countConfirmedFoci } from "@/lib/confirmed-focus";
 import { requireCycleAccessGuard } from "@/lib/role-guards";
 import { finishCycle } from "@/lib/cycle-admin.functions";
 import { useState, useEffect } from "react";
@@ -107,15 +108,19 @@ function CyclesPage() {
       }
 
       // Focos positivos por ciclo — não vem na view cycle_coverage_summary,
-      // então busca separado (visits com has_focus=true é sempre um
-      // subconjunto pequeno, não precisa de limite).
+      // então busca separado. 1 foco = 1 unidade de depósito com foco
+      // confirmado (Σ quantity dos depósitos positivos); antes contava
+      // VISITAS com has_focus — foco apenas encontrado contava como positivo.
+      // Regra de domínio, Gustavo 08/12/2026 (ver confirmed-focus.ts).
       const { data: focusRows } = await supabase
         .from("visits")
-        .select("cycle_id")
-        .eq("has_focus", true);
+        .select("cycle_id, visit_deposits!inner(is_positive, quantity)")
+        .eq("visit_deposits.is_positive", true);
       const focosMap: Record<string, number> = {};
       (focusRows ?? []).forEach((r: any) => {
-        if (r.cycle_id) focosMap[r.cycle_id] = (focosMap[r.cycle_id] ?? 0) + 1;
+        if (!r.cycle_id) return;
+        const units = countConfirmedFoci(r.visit_deposits || []);
+        focosMap[r.cycle_id] = (focosMap[r.cycle_id] ?? 0) + (units > 0 ? units : 1);
       });
       setFocosData(focosMap);
     } catch (error) {

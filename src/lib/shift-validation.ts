@@ -5,7 +5,7 @@
  * Fonte primária: Dexie (offline-first). Nunca altera dados — só relata.
  */
 import { db } from "@/lib/offline/db";
-import { classifyFocusVisit } from "@/lib/confirmed-focus";
+import { classifyFocusVisit, countPendingFoci } from "@/lib/confirmed-focus";
 import { listLocal } from "@/lib/offline/repos";
 import { toOperationalDate } from "@/lib/operational-date";
 
@@ -152,9 +152,15 @@ export async function runShiftValidation(
   };
   const focusDetailOf = (v: any) => {
     const p: any = propById.get(v.property_id);
-    const depositTypes = linkedDeposits
-      .filter((d) => d.visit_id === v.id && d.type_code)
-      .map((d) => String(d.type_code));
+    const visitDeposits = linkedDeposits.filter((d) => d.visit_id === v.id && d.type_code);
+    const depositTypes = visitDeposits.map((d) => String(d.type_code));
+    // Quantidade por tipo de depósito (1 foco = 1 unidade de depósito com
+    // foco — ver confirmed-focus.ts).
+    const depositQuantities: Record<string, number> = {};
+    for (const d of visitDeposits) {
+      const code = String(d.type_code);
+      depositQuantities[code] = (depositQuantities[code] ?? 0) + (Number(d.quantity) || 0);
+    }
     return {
       visit_id: v.id,
       property_id: v.property_id ?? null,
@@ -162,6 +168,7 @@ export async function runShiftValidation(
       property_label: p ? `Imóvel ${p.number ?? ""}`.trim() : null,
       street: p?.street ?? p?.address ?? null,
       deposit_types: Array.from(new Set(depositTypes)),
+      deposit_quantities: depositQuantities,
     };
   };
   const focusVisits = visits.filter((v) => v.has_focus);
@@ -180,12 +187,22 @@ export async function runShiftValidation(
     });
   }
   const pendingFocusVisits = focusVisits.filter((v) => focusStatusOf(v) === "pending");
+  // 1 foco = 1 unidade de depósito com foco (Σ quantity dos depósitos com
+  // focus_found da visita). Visita pendente sem depósito identificado conta
+  // como 1 unidade — o foco existe, só não foi identificado (ver
+  // identify_focus_deposits, migration 0015). O erro FOCI_WITHOUT_DEPOSIT
+  // acima continua POR VISITA (é checagem de inconsistência, não contagem
+  // de focos) e não muda.
+  const pendingFocusUnits = pendingFocusVisits.reduce((sum, v) => {
+    const units = countPendingFoci(linkedDeposits.filter((d) => d.visit_id === v.id));
+    return sum + (units > 0 ? units : 1);
+  }, 0);
   if (pendingFocusVisits.length > 0) {
     issues.push({
       code: "FOCI_PENDING_LAB_RESULT",
       severity: "warning",
-      message: `${pendingFocusVisits.length} foco(s) aguardando resultado do laboratório.`,
-      count: pendingFocusVisits.length,
+      message: `${pendingFocusUnits} foco(s) aguardando resultado do laboratório.`,
+      count: pendingFocusUnits,
       detail: pendingFocusVisits.map(focusDetailOf),
     });
   }
