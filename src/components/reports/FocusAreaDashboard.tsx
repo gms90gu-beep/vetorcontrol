@@ -15,7 +15,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ArrowLeft, Bug, Building2, MapPin, Percent, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Bug, Building2, FlaskConical, MapPin, Percent, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -156,7 +156,7 @@ export function FocusAreaDashboard({ onBack }: { onBack: () => void }) {
       ) : (
         <>
           <p className="mb-4 text-xs font-medium text-slate-500">
-            Escopo dos dados:{" "}
+            Escopo dos dados: {" "}
             {statistics?.totals.visitedProperties
               ? "registros de imóveis visitados no período selecionado."
               : "nenhum registro de visita encontrado para o filtro."}
@@ -165,22 +165,32 @@ export function FocusAreaDashboard({ onBack }: { onBack: () => void }) {
               : year !== "all"
                 ? " Os ciclos do ano selecionado são incluídos."
                 : " Todos os anos disponíveis são incluídos."}
+            {" "}Somente focos com resultado de laboratório positivo contam como positivos.
+            Focos em análise (aguardando o laboratório) aparecem separadamente e não
+            entram na taxa de foco.
           </p>
 
-          <div className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
+          <div className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-5">
             <MetricCard
-              label="Focos encontrados"
+              label="Focos positivos"
               value={formatNumber(statistics?.totals.focusEvents || 0)}
               icon={Bug}
               tone="rose"
-              detail="Registros de foco identificado em campo"
+              detail="Confirmados pelo laboratório"
             />
             <MetricCard
-              label="Imóveis com foco"
+              label="Imóveis positivos"
               value={formatNumber(statistics?.totals.focusProperties || 0)}
               icon={Building2}
               tone="orange"
               detail="Cada imóvel contado uma vez"
+            />
+            <MetricCard
+              label="Em análise"
+              value={formatNumber(statistics?.totals.pendingFocusProperties || 0)}
+              icon={FlaskConical}
+              tone="amber"
+              detail="Aguardando resultado do laboratório"
             />
             <MetricCard
               label="Áreas com foco"
@@ -194,7 +204,7 @@ export function FocusAreaDashboard({ onBack }: { onBack: () => void }) {
               value={`${statistics?.totals.positivityRate || 0}%`}
               icon={Percent}
               tone="violet"
-              detail="Imóveis com foco ÷ visitados"
+              detail="Imóveis positivos ÷ visitados"
             />
           </div>
 
@@ -202,7 +212,7 @@ export function FocusAreaDashboard({ onBack }: { onBack: () => void }) {
             <Card className="rounded-3xl border-0 shadow-sm">
               <CardHeader className="pb-1">
                 <CardTitle className="flex items-center gap-2 text-sm font-black uppercase tracking-wide text-slate-700">
-                  <ShieldAlert className="h-4 w-4 text-rose-600" /> Imóveis com foco por área
+                  <ShieldAlert className="h-4 w-4 text-rose-600" /> Imóveis positivos por área
                 </CardTitle>
                 <p className="text-xs text-slate-500">Ranking para orientar ações prioritárias</p>
               </CardHeader>
@@ -221,7 +231,7 @@ export function FocusAreaDashboard({ onBack }: { onBack: () => void }) {
                         <Tooltip formatter={(value: any) => formatNumber(Number(value))} />
                         <Bar
                           dataKey="focusProperties"
-                          name="Imóveis com foco"
+                          name="Imóveis positivos"
                           fill="#ef4444"
                           radius={[0, 6, 6, 0]}
                         />
@@ -240,7 +250,7 @@ export function FocusAreaDashboard({ onBack }: { onBack: () => void }) {
                   Participação por área
                 </CardTitle>
                 <p className="text-xs text-slate-500">
-                  Percentual dos imóveis com foco identificado
+                  Percentual dos imóveis com foco positivo confirmado
                 </p>
               </CardHeader>
               <CardContent className="flex flex-col items-center pt-2 sm:flex-row">
@@ -321,7 +331,7 @@ export function FocusAreaDashboard({ onBack }: { onBack: () => void }) {
                       <Line
                         type="monotone"
                         dataKey="focusProperties"
-                        name="Imóveis com foco"
+                        name="Imóveis positivos"
                         stroke="#f97316"
                         strokeWidth={2}
                         dot={{ r: 3 }}
@@ -341,18 +351,20 @@ export function FocusAreaDashboard({ onBack }: { onBack: () => void }) {
                 Detalhamento por área
               </CardTitle>
               <p className="text-xs text-slate-500">
-                A taxa usa imóveis distintos com foco identificado para evitar que revisitas
-                distorçam o resultado.
+                A taxa usa imóveis distintos com foco positivo confirmado para evitar que
+                revisitas distorçam o resultado. Focos em análise aguardam o resultado do
+                laboratório e não entram na taxa.
               </p>
             </CardHeader>
             <CardContent className="overflow-x-auto pt-0">
               {statistics?.byArea.length ? (
-                <table className="w-full min-w-[640px] text-xs">
+                <table className="w-full min-w-[720px] text-xs">
                   <thead className="border-b bg-slate-50 text-left text-[10px] uppercase tracking-wide text-slate-500">
                     <tr>
                       <th className="p-3">Área</th>
-                      <th className="p-3 text-right">Focos encontrados</th>
-                      <th className="p-3 text-right">Imóveis com foco</th>
+                      <th className="p-3 text-right">Focos positivos</th>
+                      <th className="p-3 text-right">Imóveis positivos</th>
+                      <th className="p-3 text-right">Em análise</th>
                       <th className="p-3 text-right">Imóveis visitados</th>
                       <th className="p-3 text-right">Taxa de foco</th>
                     </tr>
@@ -366,6 +378,9 @@ export function FocusAreaDashboard({ onBack }: { onBack: () => void }) {
                         </td>
                         <td className="p-3 text-right tabular-nums font-bold text-rose-700">
                           {formatNumber(row.focusProperties)}
+                        </td>
+                        <td className="p-3 text-right tabular-nums font-bold text-amber-700">
+                          {formatNumber(row.pendingFocusProperties)}
                         </td>
                         <td className="p-3 text-right tabular-nums">
                           {formatNumber(row.visitedProperties)}
@@ -396,12 +411,13 @@ function MetricCard({
   label: string;
   value: string;
   icon: React.ComponentType<{ className?: string }>;
-  tone: "rose" | "orange" | "cyan" | "violet";
+  tone: "rose" | "orange" | "amber" | "cyan" | "violet";
   detail: string;
 }) {
   const tones = {
     rose: "bg-rose-50 text-rose-700",
     orange: "bg-orange-50 text-orange-700",
+    amber: "bg-amber-50 text-amber-700",
     cyan: "bg-cyan-50 text-cyan-700",
     violet: "bg-violet-50 text-violet-700",
   };
