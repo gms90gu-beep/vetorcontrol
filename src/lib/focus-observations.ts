@@ -43,6 +43,7 @@ export async function fetchFocusObservations(
         `
         visit_date,
         has_focus,
+        focus_analysis_status,
         visit_deposits (type_code, quantity, is_positive),
         properties (number, block_number, street_name, type)
       `,
@@ -83,9 +84,11 @@ export async function fetchFocusObservations(
             tipoImovel: PROPERTY_TYPE_LABELS[property.type] || property.type || "—",
           });
         });
-      } else if (visit.has_focus === true) {
-        // Mantém rastreabilidade para registros antigos que tinham foco geral,
-        // mas não possuíam o depósito positivo detalhado.
+      } else if (visit.focus_analysis_status === "positive") {
+        // Resultado positivo lançado pelo laboratório, mas sem o depósito
+        // positivo detalhado (registro legado). Foco apenas encontrado / em
+        // análise NÃO entra aqui — observação de foco é observação de foco
+        // confirmado. Regra de domínio, Gustavo 08/12/2026.
         observations.push({
           quarteirao: property.block_number || "—",
           numeroImovel: property.number || "—",

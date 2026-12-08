@@ -93,7 +93,7 @@ function TeamWeeklyReportPage() {
   const exportAgents = () => {
     if (!data) return;
     downloadCsv("relatorio-geral-agentes-SE" + data.epi_week + "-" + data.epi_year + ".csv", [
-      ["Agente", "Matrícula", "Diárias", "Imóveis trabalhados", "Imóveis fechados", "Quarteirões", "Focos", "Depósitos tratados"],
+      ["Agente", "Matrícula", "Diárias", "Imóveis trabalhados", "Imóveis fechados", "Quarteirões", "Focos positivos", "Depósitos tratados"],
       ...data.agents.map((a) => [
         a.full_name,
         a.registration ?? "",
@@ -110,7 +110,7 @@ function TeamWeeklyReportPage() {
   const exportNeighborhoods = () => {
     if (!data) return;
     downloadCsv("relatorio-bairros-SE" + data.epi_week + "-" + data.epi_year + ".csv", [
-      ["Bairro", "Imóveis", "Visitas", "Inspecionados", "Fechados", "Recusados", "Focos", "Tratados"],
+      ["Bairro", "Imóveis", "Visitas", "Inspecionados", "Fechados", "Recusados", "Focos positivos", "Tratados"],
       ...visibleNeighborhoods.map((n) => [
         n.neighborhood,
         n.properties,
@@ -235,7 +235,7 @@ function TeamWeeklyReportPage() {
                         <th className="p-2 text-right">Trabalhados</th>
                         <th className="p-2 text-right">Fechados</th>
                         <th className="p-2 text-right">Quarteirões</th>
-                        <th className="p-2 text-right">Focos</th>
+                        <th className="p-2 text-right">Focos positivos</th>
                         <th className="p-2 text-right">Tratados</th>
                       </tr>
                     </thead>
@@ -304,7 +304,7 @@ function TeamWeeklyReportPage() {
                         <th className="p-2 text-right">Inspecionados</th>
                         <th className="p-2 text-right">Fechados</th>
                         <th className="p-2 text-right">Recusados</th>
-                        <th className="p-2 text-right">Focos</th>
+                        <th className="p-2 text-right">Focos positivos</th>
                         <th className="p-2 text-right">Tratados</th>
                       </tr>
                     </thead>

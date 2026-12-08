@@ -5,6 +5,7 @@
  * Fonte primária: Dexie (offline-first). Nunca altera dados — só relata.
  */
 import { db } from "@/lib/offline/db";
+import { classifyFocusVisit } from "@/lib/confirmed-focus";
 import { listLocal } from "@/lib/offline/repos";
 import { toOperationalDate } from "@/lib/operational-date";
 
@@ -139,14 +140,15 @@ export async function runShiftValidation(
   //  - "negative" / "inconclusive" → foco resolvido, sem issue;
   //  - "positive" sem depósito positivo vinculado → ERRO (inconsistência real).
   const propById = new Map(propsInScope.map((p: any) => [p.id, p]));
+  // Classificação canônica compartilhada (confirmed-focus.ts). Só é chamada
+  // para visitas com foco encontrado, então o retorno é sempre
+  // pending/positive/negative/inconclusive — nunca "none" na prática.
   const focusStatusOf = (v: any): "pending" | "positive" | "negative" | "inconclusive" => {
-    const s = String(v.focus_analysis_status ?? "").toLowerCase();
-    if (s === "positive" || s === "negative" || s === "inconclusive") return s;
-    // Sem status gravado: mesma regra do servidor (RPC record_focus_result)
-    // e de management-metrics — depósito positivo já lançado implica
-    // positivo; senão, o foco segue pendente (em análise).
-    if (linkedDeposits.some((d) => d.visit_id === v.id && d.is_positive)) return "positive";
-    return "pending";
+    const c = classifyFocusVisit({
+      ...v,
+      visit_deposits: linkedDeposits.filter((d) => d.visit_id === v.id),
+    });
+    return c === "none" ? "pending" : c;
   };
   const focusDetailOf = (v: any) => {
     const p: any = propById.get(v.property_id);

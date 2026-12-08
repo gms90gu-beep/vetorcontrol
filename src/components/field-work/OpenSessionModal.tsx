@@ -1,5 +1,6 @@
 import { safeGetUser } from "@/lib/offline/safe-auth";
 import { blockProductionCounts } from "@/lib/block-production-counts";
+import { classifyFocusVisit } from "@/lib/confirmed-focus";
 import { listLocal } from "@/lib/offline/repos";
 import { flushMutations } from "@/lib/offline/sync";
 import { useEffect, useState } from "react";
@@ -88,7 +89,7 @@ export function OpenSessionModal({ open, session, cycleLabel, weekLabel, onConti
 
       let visitsQuery = supabase
         .from("visits")
-        .select("id, status, has_focus, treatment_amount, property_id, field_work_session_id, cycle_id");
+        .select("id, status, has_focus, focus_analysis_status, treatment_amount, property_id, field_work_session_id, cycle_id");
       visitsQuery = propertyIds && propertyIds.length > 0
         ? visitsQuery.in("property_id", propertyIds)
         : visitsQuery.eq("field_work_session_id", s.id);
@@ -110,28 +111,38 @@ export function OpenSessionModal({ open, session, cycleLabel, weekLabel, onConti
       const visitedProps = new Set<string>();
       const closedProps = new Set<string>();
       const refusedProps = new Set<string>();
-      let positive = 0;
       let larvicide = 0;
 
+      // Depósitos positivos (is_positive) — necessários para classificar o
+      // foco quando o status da visita ainda não reflete o resultado do laboratório.
+      let deposits = 0;
+      const positiveDepositVisitIds = new Set<string>();
+      if (visits?.length) {
+        const ids = visits.map((v: any) => v.id);
+        const { data: depRows } = await supabase
+          .from("visit_deposits")
+          .select("visit_id, is_positive")
+          .in("visit_id", ids);
+        deposits = (depRows || []).length;
+        for (const d of depRows || []) {
+          if (d.is_positive) positiveDepositVisitIds.add(d.visit_id);
+        }
+      }
+
+      // "Focos (+)" = SÓ positivos confirmados pelo laboratório (status
+      // 'positive' ou depósito is_positive). Foco apenas encontrado / em
+      // análise NÃO conta. Regra de domínio, Gustavo 08/12/2026.
+      let positive = 0;
       (visits || []).forEach((v: any) => {
         if (v.property_id) {
           if (v.status === "visited") visitedProps.add(v.property_id);
           if (v.status === "closed") closedProps.add(v.property_id);
           if (v.status === "refused") refusedProps.add(v.property_id);
         }
-        if (v.has_focus) positive += 1;
+        const deps = positiveDepositVisitIds.has(v.id) ? [{ is_positive: true }] : [];
+        if (classifyFocusVisit({ ...v, visit_deposits: deps }) === "positive") positive += 1;
         if (v.treatment_amount) larvicide += Number(v.treatment_amount) || 0;
       });
-
-      let deposits = 0;
-      if (visits?.length) {
-        const ids = visits.map((v: any) => v.id);
-        const { count } = await supabase
-          .from("visit_deposits")
-          .select("id", { count: "exact", head: true })
-          .in("visit_id", ids);
-        deposits = count || 0;
-      }
 
       const total = s.property_count || 0;
       const worked = visitedProps.size + closedProps.size + refusedProps.size;

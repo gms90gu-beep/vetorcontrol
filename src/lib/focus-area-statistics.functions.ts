@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { classifyFocusVisit } from "@/lib/confirmed-focus";
 import { mapVisitInPeriod } from "@/lib/map-visit-period";
 import { operationalDateBoundsUtcIso } from "@/lib/operational-date";
 
@@ -68,22 +69,18 @@ async function fetchRowsByIds(
 }
 
 /**
- * Classificação canônica do foco de uma visita (regra de domínio, Gustavo 08/12/2026):
- * um foco só conta como positivo depois que o supervisor lança o resultado do
- * laboratório (`focus_analysis_status = 'positive'`) ou quando há um depósito
- * vinculado com `is_positive = true`. Enquanto está "em análise" (pending, ou sem
- * resultado lançado) o foco NÃO é positivo nem negativo e não pode alimentar
- * estatísticas de positividade — ele vai para a categoria separada "em análise".
- * O mesmo critério vive em `src/lib/confirmed-focus.ts` e em `shift-validation.ts`
- * (PR #56); a regra do servidor está na migration 0012.
+ * Classificação canônica do foco de uma visita — delega para o classificador
+ * compartilhado `src/lib/confirmed-focus.ts` (regra de domínio, Gustavo
+ * 08/12/2026). "negative"/"inconclusive" mapeiam para "none" aqui porque este
+ * dashboard só separa positivos de em análise. Diferença intencional em
+ * relação à versão anterior (PR #57): visita com depósito positivo vinculado
+ * conta como positiva mesmo sem `has_focus` (mesma regra do servidor,
+ * migration 0012), e coleta sem `has_focus` conta como em análise.
  */
 type FocusClassification = "positive" | "pending" | "none";
 function classifyFocus(visit: any): FocusClassification {
-  if (visit?.has_focus !== true) return "none";
-  if (visit?.focus_analysis_status === "positive") return "positive";
-  const deposits = Array.isArray(visit?.visit_deposits) ? visit.visit_deposits : [];
-  if (deposits.some((d: any) => d?.is_positive === true)) return "positive";
-  return "pending";
+  const c = classifyFocusVisit(visit);
+  return c === "positive" ? "positive" : c === "pending" ? "pending" : "none";
 }
 
 export const getFocusAreaStatistics = createServerFn({ method: "POST" })
