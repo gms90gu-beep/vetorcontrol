@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { classifyFocusVisit } from "@/lib/confirmed-focus";
+import { classifyFocusVisit, countConfirmedFoci, countPendingFoci } from "@/lib/confirmed-focus";
 import { mapVisitInPeriod } from "@/lib/map-visit-period";
 import { operationalDateBoundsUtcIso } from "@/lib/operational-date";
 
@@ -165,7 +165,7 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
     for (let offset = 0; ; offset += PAGE_SIZE) {
       let query = db
         .from("visits")
-        .select("id, agent_id, property_id, cycle_id, visit_date, has_focus, focus_analysis_status, visit_deposits(is_positive)")
+        .select("id, agent_id, property_id, cycle_id, visit_date, has_focus, focus_analysis_status, visit_deposits(is_positive, quantity, focus_found)")
         .in("agent_id", agentIds)
         .gte("visit_date", periodStart)
         .lte("visit_date", periodEnd)
@@ -256,10 +256,17 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
       neighborhoodBucket.visitedPropertyIds.add(propertyId);
 
       const focusClass = classifyFocus(visit);
+      // 1 foco = 1 unidade de depósito com foco (Σ quantity dos depósitos).
+      // focusEvents / pendingFocusEvents contam UNIDADES; focusProperties e
+      // pendingFocusProperties continuam sendo IMÓVEIS distintos. Visita
+      // classificada sem depósito identificado (legado) conta como 1 unidade.
+      const confirmedUnits = countConfirmedFoci(visit.visit_deposits);
+      const pendingUnits = countPendingFoci(visit.visit_deposits);
       if (focusClass === "positive") {
-        areaBucket.events += 1;
+        const units = confirmedUnits > 0 ? confirmedUnits : 1;
+        areaBucket.events += units;
         areaBucket.focusPropertyIds.add(propertyId);
-        neighborhoodBucket.events += 1;
+        neighborhoodBucket.events += units;
         neighborhoodBucket.focusPropertyIds.add(propertyId);
 
         const visitYear = Number(String(visit.visit_date || "").slice(0, 4));
@@ -272,13 +279,14 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
             events: 0,
             focusPropertyIds: new Set<string>(),
           }));
-          monthBucket.events += 1;
+          monthBucket.events += units;
           monthBucket.focusPropertyIds.add(propertyId);
         }
       } else if (focusClass === "pending") {
-        areaBucket.pendingEvents += 1;
+        const units = pendingUnits > 0 ? pendingUnits : 1;
+        areaBucket.pendingEvents += units;
         areaBucket.pendingFocusPropertyIds.add(propertyId);
-        neighborhoodBucket.pendingEvents += 1;
+        neighborhoodBucket.pendingEvents += units;
         neighborhoodBucket.pendingFocusPropertyIds.add(propertyId);
       }
     }

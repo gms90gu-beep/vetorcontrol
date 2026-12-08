@@ -14,7 +14,7 @@
  * Nunca bloqueia — apenas relata.
  */
 import { supabase } from "@/integrations/supabase/client";
-import { classifyFocusVisit } from "@/lib/confirmed-focus";
+import { countConfirmedFoci } from "@/lib/confirmed-focus";
 import { isOnline } from "@/lib/offline/safe-fetch";
 import { operationalDateBoundsUtcIso } from "@/lib/operational-date";
 
@@ -126,9 +126,13 @@ export async function runProductionIntegrity(
       // Foco positivo = SÓ confirmado pelo laboratório (status 'positive' ou
       // depósito is_positive). Foco apenas encontrado/em análise NÃO conta —
       // regra de domínio, Gustavo 08/12/2026 (ver confirmed-focus.ts).
-      const focus = v.filter(
-        (x) => classifyFocusVisit({ ...x, visit_deposits: depByVisit.get(x.id) || [] }) === "positive",
-      ).length;
+      // 1 foco = 1 unidade de depósito com foco confirmado (Σ quantity dos
+      // depósitos positivos) — mesma unidade do snapshot (`focusCount`) e da
+      // DWR (`positive_foci`).
+      const focus = v.reduce(
+        (sum, x) => sum + countConfirmedFoci(depByVisit.get(x.id) || []),
+        0,
+      );
 
       totalChecks += 5;
       compare("properties_worked", "snapshot(local)", snapshot.workedCount, "visits(server)", worked, divergences);
