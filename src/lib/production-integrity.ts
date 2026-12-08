@@ -14,6 +14,7 @@
  * Nunca bloqueia — apenas relata.
  */
 import { supabase } from "@/integrations/supabase/client";
+import { classifyFocusVisit } from "@/lib/confirmed-focus";
 import { isOnline } from "@/lib/offline/safe-fetch";
 import { operationalDateBoundsUtcIso } from "@/lib/operational-date";
 
@@ -90,7 +91,7 @@ export async function runProductionIntegrity(
       // Visitas do servidor
       let vq = supabase
         .from("visits")
-        .select("id, status, has_focus, property_id")
+        .select("id, status, has_focus, focus_analysis_status, sample_collected, property_id")
         .eq("agent_id", agentId)
         .gte("visit_date", startOfDay)
         .lte("visit_date", endOfDay);
@@ -103,7 +104,31 @@ export async function runProductionIntegrity(
       const closed = v.filter((x) => x.status === "closed").length;
       const refused = v.filter((x) => x.status === "refused").length;
       const visited = v.filter((x) => x.status === "visited").length;
-      const focus = v.filter((x) => x.has_focus).length;
+
+      // Depósitos do servidor — necessários para classificar o foco (a
+      // positividade pode estar só no depósito, quando o status local ainda
+      // não foi atualizado com o resultado do laboratório).
+      let serverDeps: any[] = [];
+      if (v.length > 0) {
+        const { data: deps, error: dErr } = await supabase
+          .from("visit_deposits")
+          .select("visit_id, type_code, quantity, is_positive")
+          .in("visit_id", v.map((x) => x.id));
+        if (dErr) throw dErr;
+        serverDeps = deps || [];
+      }
+      const depByVisit = new Map<string, any[]>();
+      for (const d of serverDeps) {
+        const arr = depByVisit.get(d.visit_id) || [];
+        arr.push(d);
+        depByVisit.set(d.visit_id, arr);
+      }
+      // Foco positivo = SÓ confirmado pelo laboratório (status 'positive' ou
+      // depósito is_positive). Foco apenas encontrado/em análise NÃO conta —
+      // regra de domínio, Gustavo 08/12/2026 (ver confirmed-focus.ts).
+      const focus = v.filter(
+        (x) => classifyFocusVisit({ ...x, visit_deposits: depByVisit.get(x.id) || [] }) === "positive",
+      ).length;
 
       totalChecks += 5;
       compare("properties_worked", "snapshot(local)", snapshot.workedCount, "visits(server)", worked, divergences);
@@ -112,14 +137,9 @@ export async function runProductionIntegrity(
       compare("properties_visited", "snapshot(local)", snapshot.visitedCount, "visits(server)", visited, divergences);
       compare("positive_foci", "snapshot(local)", snapshot.focusCount, "visits(server)", focus, divergences);
 
-      // Depósitos do servidor
+      // Total de depósitos do servidor (mesma busca acima, sem segunda query).
       if (v.length > 0) {
-        const { data: deps, error: dErr } = await supabase
-          .from("visit_deposits")
-          .select("visit_id, type_code, quantity, is_positive")
-          .in("visit_id", v.map((x) => x.id));
-        if (dErr) throw dErr;
-        const depTotal = (deps || []).reduce((a, d) => a + (Number(d.quantity) || 0), 0);
+        const depTotal = serverDeps.reduce((a, d) => a + (Number(d.quantity) || 0), 0);
         totalChecks += 1;
         compare("deposits_total", "snapshot(local)", snapshot.depInspected, "visit_deposits(server)", depTotal, divergences);
       }

@@ -54,12 +54,21 @@ export interface IntegrityReconciliation {
 /**
  * Reconcilia totais com os agrupamentos por tipo (fonte de verdade).
  * Retorna JSONs sempre completos e o log de auditoria.
+ *
+ * ATENÇÃO — `totalFoci` NÃO é comparável com `focusCount` (visitas com foco
+ * confirmado): `totalFoci` é a QUANTIDADE de depósitos positivos somada por
+ * tipo, enquanto `focusCount` conta VISITAS. Uma visita pode ter 2+ depósitos
+ * positivos, então os dois números divergem legitimamente — por isso a
+ * reconciliação antiga, que sobrescrevia `focusCount` com `totalFoci`,
+ * gravava quantidade de depósitos na coluna de visitas (`positive_foci`) e
+ * misturava as duas unidades na mesma coluna (o refresh do servidor, migration
+ * 0012, grava contagem de visitas). `totalFoci` segue no retorno só como
+ * informação para checagem de consistência no chamador.
  */
 export function reconcileIntegrity(params: {
   depByType: Record<string, unknown> | null | undefined;
   fociByType: Record<string, unknown> | null | undefined;
   declaredTotalDeposits: number;
-  declaredPositiveFoci: number;
 }): IntegrityReconciliation {
   const depByType = normalizeDepJson(params.depByType);
   const fociByType = normalizeDepJson(params.fociByType);
@@ -69,9 +78,6 @@ export function reconcileIntegrity(params: {
   const issues: string[] = [];
   if (totalDeposits !== params.declaredTotalDeposits) {
     issues.push(`total_depositos corrected from ${params.declaredTotalDeposits} to ${totalDeposits}`);
-  }
-  if (totalFoci !== params.declaredPositiveFoci) {
-    issues.push(`positive_foci corrected from ${params.declaredPositiveFoci} to ${totalFoci}`);
   }
 
   return {
