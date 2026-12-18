@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { listRemoteOrCache } from "@/lib/offline/repos";
+import { readAllQueryPages } from "@/lib/query-pages";
+import { selectManagementProfiles, selectOrphanAgentProfiles } from "@/lib/management-metrics";
+import { classifyFocusVisit, countConfirmedFoci } from "@/lib/confirmed-focus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -20,113 +23,172 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+/** Focos confirmados por unidade de depósito (regra canônica); visita
+ *  positiva legada sem depósito identificado conta 1 unidade. */
+function confirmedFoci(visits: any[]): number {
+  return visits.reduce((sum, v) => {
+    if (classifyFocusVisit(v) !== "positive") return sum;
+    const units = countConfirmedFoci(v.visit_deposits || []);
+    return sum + (units > 0 ? units : 1);
+  }, 0);
+}
+
+function distinctProperties(visits: any[], status: string): number {
+  return new Set(visits.filter((v) => v.status === status && v.property_id).map((v) => v.property_id)).size;
+}
+
 export function MunicipalIntelligence() {
   const { user, role } = useAuth();
   const navigate = useNavigate();
   const [supervisors, setSupervisors] = useState<any[]>([]);
   const [agents, setAgents] = useState<any[]>([]);
+  const [orphanAgents, setOrphanAgents] = useState<any[]>([]);
   const [visits, setVisits] = useState<any[]>([]);
   const [properties, setProperties] = useState<any[]>([]);
   const [cycles, setCycles] = useState<any[]>([]);
+  const [selectedCycleId, setSelectedCycleId] = useState<string>("");
   const [loading, setLoading] = useState(true);
-  const [visitsTruncated, setVisitsTruncated] = useState(false);
+  const [visitsLoading, setVisitsLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const VISITS_LIMIT = 20000;
+  const selectedCycle = cycles.find((c) => c.id === selectedCycleId) ?? null;
+  const agentIds = useMemo(() => agents.map((a) => a.id), [agents]);
+  const agentIdKey = agentIds.join(",");
 
+  // Escopo: equipe da coordenação (vínculos explícitos) + imóveis/ciclos.
+  // Visitas são carregadas à parte, já filtradas por agentes + ciclo.
   useEffect(() => {
+    if (!user?.id || !role) return;
+    let cancelled = false;
     (async () => {
       setLoading(true);
+      setLoadError(null);
       try {
-        // 🆕 Para coordenador: tentar usar RPC primeiro (ignora RLS)
         let profiles: any[] | null = null;
-        if (role === "coordenador" && user?.id) {
-          try {
-            const { data, error } = await (supabase.rpc as any)("get_coordinator_data", { p_user_id: user.id });
-            if (!error && data && data.length > 0) {
-              profiles = data as any[];
-              console.log("[COORDINATOR_RPC] ✅ Sucesso - dados via RPC", { count: data.length });
-            } else {
-              throw new Error("RPC vazio ou erro");
-            }
-          } catch (rpcError) {
-            console.log("[COORDINATOR_RPC] ⚠️ Fallback - RPC ainda não criada, usando listRemoteOrCache", { error: (rpcError as any)?.message });
-            profiles = null; // Vai carregar abaixo
-          }
+        if (role === "coordenador") {
+          const { data, error } = await (supabase.rpc as any)("get_coordinator_data", { p_user_id: user.id });
+          if (error) throw error;
+          profiles = (data || []) as any[];
         }
-        
-        const [profs, vs, props, cs] = await Promise.all([
-          profiles ? Promise.resolve(profiles) : listRemoteOrCache<any>({ name: "profiles", remote: async () => await supabase.from("profiles").select("id, full_name, email, city, role, supervisor_id, coordinator_id, is_active") }),
-          // Sem filtro de período: dado cresce sem limite ao longo dos anos.
-          // Aplica um teto de segurança + ordena mais recentes primeiro, pra
-          // não travar o dashboard nem estourar o tamanho de resposta.
-          listRemoteOrCache<any>({ name: "visits", remote: async () => await supabase.from("visits").select("id, agent_id, status, has_focus, visit_date, cycle_id, property_id").order("visit_date", { ascending: false }).limit(VISITS_LIMIT) }),
-          listRemoteOrCache<any>({ name: "properties", remote: async () => await supabase.from("properties").select("id, neighborhood, block_id") }),
-          listRemoteOrCache<any>({ name: "cycles", remote: async () => await supabase.from("cycles").select("id, name, year, number, status").order("year", { ascending: false }) }),
+        const [profs, props, cs] = await Promise.all([
+          profiles
+            ? Promise.resolve(profiles)
+            : listRemoteOrCache<any>({
+                name: "profiles",
+                remote: async () => ({
+                  data: await readAllQueryPages(supabase.from("profiles")
+                    .select("id, full_name, email, city, role, supervisor_id, coordinator_id, is_active")
+                    .order("id")),
+                  error: null,
+                }),
+              }),
+          listRemoteOrCache<any>({
+            name: "properties",
+            remote: async () => ({
+              data: await readAllQueryPages(supabase.from("properties").select("id, neighborhood, block_id").order("id")),
+              error: null,
+            }),
+          }),
+          listRemoteOrCache<any>({
+            name: "cycles",
+            remote: async () => ({
+              data: await readAllQueryPages(supabase.from("cycles")
+                .select("id, name, year, number, status, start_date, end_date")
+                .order("year", { ascending: false }).order("number", { ascending: false }).order("id")),
+              error: null,
+            }),
+          }),
         ]);
-        
-        // Coordenador vê apenas os supervisores vinculados à sua área.
-        let sups = (profs || []).filter((p: any) => p.role === "supervisor");
-        
-        if (role === "coordenador") {
-          sups = user?.id
-            ? sups.filter((p: any) => p.coordinator_id === user.id)
-            : [];
-          console.log("[COORDINATOR_FILTER] Escopo vinculado", {
-            coordId: user?.id,
-            supervisorsFound: sups.length,
-          });
-        }
-        
-        // Se ainda não houver vínculos, a área fica vazia até o cadastro ser corrigido.
-        const supIds = new Set(sups.map((s: any) => s.id));
-        let ags = (profs || []).filter((p: any) => p.role === "agente");
-        if (role === "coordenador") {
-          ags = ags.filter((p: any) => supIds.has(p.supervisor_id));
-          console.log("[COORDINATOR_FILTER] Agentes filtrados", { role, agentsFound: ags.length, supervisorsCount: supIds.size });
-        }
-        
-        setSupervisors(sups);
-        setAgents(ags);
-        setVisits(vs || []);
-        setVisitsTruncated((vs || []).length >= VISITS_LIMIT);
+        if (cancelled) return;
+        const scoped = selectManagementProfiles(profs || [], user.id, role);
+        setSupervisors(scoped.filter((p: any) => p.role === "supervisor" && p.is_active !== false));
+        setAgents(scoped.filter((p: any) => ["agente", "agent"].includes(p.role) && p.is_active !== false));
+        setOrphanAgents(selectOrphanAgentProfiles(profs || []).filter((p: any) => p.is_active !== false));
         setProperties(props || []);
-        setCycles(cs || []);
-      } catch (e) {
+        const cycleRows = (cs || []) as any[];
+        setCycles(cycleRows);
+        setSelectedCycleId((prev) =>
+          prev && cycleRows.some((c) => c.id === prev)
+            ? prev
+            : (cycleRows.find((c) => c.status === "in_progress") ?? cycleRows[0])?.id ?? "",
+        );
+      } catch (e: any) {
         console.error(e);
-        toast.error("Erro ao carregar dados municipais");
+        if (!cancelled) setLoadError(e?.message || "Erro ao carregar dados municipais");
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
-  }, [user?.id, role]);
+    return () => { cancelled = true; };
+  }, [user?.id, role, reloadKey]);
 
-  // Indicadores Gerais
+  // Visitas SÓ dos agentes da coordenação e do ciclo selecionado, com
+  // paginação completa (sem teto silencioso de 20 mil).
+  useEffect(() => {
+    if (loading || !selectedCycleId) return;
+    let cancelled = false;
+    (async () => {
+      setVisitsLoading(true);
+      try {
+        const ids = agentIdKey ? agentIdKey.split(",") : [];
+        if (!ids.length) { if (!cancelled) setVisits([]); return; }
+        const rows = await listRemoteOrCache<any>({
+          name: "visits",
+          remote: async () => {
+            const all: any[] = [];
+            for (let i = 0; i < ids.length; i += 150) {
+              const chunk = ids.slice(i, i + 150);
+              all.push(...await readAllQueryPages(supabase.from("visits")
+                .select("id, agent_id, status, has_focus, sample_collected, focus_analysis_status, visit_date, cycle_id, property_id, visit_deposits(is_positive, quantity, focus_found)")
+                .in("agent_id", chunk)
+                .eq("cycle_id", selectedCycleId)
+                .order("id")));
+            }
+            return { data: all, error: null };
+          },
+          filter: (v) => ids.includes(v.agent_id) && v.cycle_id === selectedCycleId,
+        });
+        if (!cancelled) setVisits(rows || []);
+      } catch (e: any) {
+        console.error(e);
+        if (!cancelled) { setVisits([]); setLoadError(e?.message || "Erro ao carregar visitas do ciclo"); }
+      } finally {
+        if (!cancelled) setVisitsLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [loading, selectedCycleId, agentIdKey, reloadKey]);
+
+  // Indicadores do ciclo selecionado, no escopo da coordenação.
   const totals = useMemo(() => {
-    const trabalhados = visits.length;
-    const focos = visits.filter((v) => v.has_focus).length;
-    const fechados = visits.filter((v) => v.status === "closed").length;
-    const recusas = visits.filter((v) => v.status === "refused").length;
+    const trabalhados = distinctProperties(visits, "visited");
     const totalProps = properties.length;
-    const visitedPropIds = new Set(visits.map((v) => v.property_id));
-    const coverage = totalProps > 0 ? Math.round((visitedPropIds.size / totalProps) * 100) : 0;
-    return { trabalhados, focos, fechados, recusas, totalProps, coverage };
+    return {
+      trabalhados,
+      focos: confirmedFoci(visits),
+      fechados: distinctProperties(visits, "closed"),
+      recusas: distinctProperties(visits, "refused"),
+      totalProps,
+      coverage: totalProps > 0 ? Math.min(100, Math.round((trabalhados / totalProps) * 100)) : 0,
+    };
   }, [visits, properties]);
 
-  // Cobertura por bairro
+  // Cobertura por bairro: imóveis distintos visitados no ciclo / total do bairro.
   const neighborhoods = useMemo(() => {
+    const propertyById = new Map(properties.map((p) => [p.id, p]));
     const map = new Map<string, { total: number; visited: Set<string> }>();
-    properties.forEach((p) => {
+    for (const p of properties) {
       const key = p.neighborhood || "Não informado";
       if (!map.has(key)) map.set(key, { total: 0, visited: new Set() });
-      const e = map.get(key)!;
-      e.total += 1;
-    });
-    visits.forEach((v) => {
-      const prop = properties.find((p) => p.id === v.property_id);
-      if (!prop) return;
-      const key = prop.neighborhood || "Não informado";
-      if (map.has(key)) map.get(key)!.visited.add(v.property_id);
-    });
+      map.get(key)!.total += 1;
+    }
+    for (const v of visits) {
+      if (v.status !== "visited" || !v.property_id) continue;
+      const prop = propertyById.get(v.property_id);
+      if (!prop) continue;
+      map.get(prop.neighborhood || "Não informado")?.visited.add(v.property_id);
+    }
     return Array.from(map.entries())
       .map(([name, e]) => ({
         name,
@@ -137,45 +199,42 @@ export function MunicipalIntelligence() {
       .sort((a, b) => a.pct - b.pct);
   }, [properties, visits]);
 
-  // Indicadores por supervisor
+  // Indicadores por supervisor (mesmo ciclo/escopo dos KPIs).
   const supervisorRows = useMemo(() => {
+    const visitsByAgent = new Map<string, any[]>();
+    for (const v of visits) {
+      const list = visitsByAgent.get(v.agent_id) ?? [];
+      list.push(v);
+      visitsByAgent.set(v.agent_id, list);
+    }
     return supervisors.map((s) => {
       const team = agents.filter((a) => a.supervisor_id === s.id);
-      const teamIds = team.map((a) => a.id);
-      const tv = visits.filter((v) => teamIds.includes(v.agent_id));
+      const teamVisits = team.flatMap((a) => visitsByAgent.get(a.id) ?? []);
       return {
         ...s,
         team: team.length,
-        trabalhados: tv.length,
-        focos: tv.filter((v) => v.has_focus).length,
-        fechados: tv.filter((v) => v.status === "closed").length,
+        trabalhados: distinctProperties(teamVisits, "visited"),
+        focos: confirmedFoci(teamVisits),
+        fechados: distinctProperties(teamVisits, "closed"),
       };
     }).sort((a, b) => b.trabalhados - a.trabalhados);
   }, [supervisors, agents, visits]);
 
-  // Por ciclo
-  const cycleRows = useMemo(() => {
-    return cycles.map((c) => {
-      const cv = visits.filter((v) => v.cycle_id === c.id);
-      const visitedPropIds = new Set(cv.map((v) => v.property_id));
-      const pct = totals.totalProps > 0 ? Math.round((visitedPropIds.size / totals.totalProps) * 100) : 0;
-      return {
-        ...c,
-        trabalhados: cv.length,
-        focos: cv.filter((v) => v.has_focus).length,
-        pct,
-      };
-    });
-  }, [cycles, visits, totals.totalProps]);
-
   const handleExportCSV = () => {
+    const escape = (value: unknown) => {
+      const text = String(value ?? "");
+      const safe = /^[=+\-@]/.test(text) ? `'${text}` : text;
+      return /[";\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    };
+    const cycleLabel = selectedCycle ? `${selectedCycle.name} (${selectedCycle.number}/${selectedCycle.year})` : "sem ciclo";
     const rows = [
-      ["Tipo", "Nome", "Total", "Trabalhados", "Focos", "%"],
+      ["Inteligência municipal", `Ciclo: ${cycleLabel}`, `Escopo: ${role === "admin_master" ? "todos os agentes" : "equipe da coordenação"}`, `Gerado em: ${new Date().toLocaleString("pt-BR")}`],
+      ["Tipo", "Nome", "Equipe/Total imóveis", "Imóveis trabalhados (distintos)", "Focos confirmados (unidades)", "Cobertura %"],
       ...supervisorRows.map((s) => ["Supervisor", s.full_name, s.team, s.trabalhados, s.focos, "—"]),
       ...neighborhoods.map((n) => ["Bairro", n.name, n.total, n.visited, "—", `${n.pct}%`]),
-      ...cycleRows.map((c) => ["Ciclo", c.name, totals.totalProps, c.trabalhados, c.focos, `${c.pct}%`]),
+      ["Ciclo selecionado", cycleLabel, totals.totalProps, totals.trabalhados, totals.focos, `${totals.coverage}%`],
     ];
-    const csv = rows.map((r) => r.join(";")).join("\n");
+    const csv = "\uFEFF" + rows.map((r) => r.map(escape).join(";")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -206,14 +265,46 @@ export function MunicipalIntelligence() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <KPI label="Cobertura" value={`${totals.coverage}%`} icon={Activity} color="#0d7a5f" />
           <KPI label="Imóveis trab." value={totals.trabalhados} icon={Building2} color="#185fa5" />
-          <KPI label="Focos" value={totals.focos} icon={AlertTriangle} color="#dc2626" />
+          <KPI label="Focos confirmados" value={totals.focos} icon={AlertTriangle} color="#dc2626" />
           <KPI label="Recusas" value={totals.recusas} icon={Users} color="#a32d2d" />
         </div>
 
-        {visitsTruncated && (
-          <p className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-            Limite de {VISITS_LIMIT.toLocaleString("pt-BR")} visitas atingido — os indicadores acima consideram só as mais recentes.
-          </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-xs font-bold text-slate-600">
+            Ciclo
+            <select
+              className="ml-2 border rounded-lg bg-white px-2 py-1.5 text-xs font-bold"
+              value={selectedCycleId}
+              disabled={loading || !cycles.length}
+              onChange={(e) => setSelectedCycleId(e.target.value)}
+            >
+              {cycles.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} · {c.number}/{c.year}{c.status === "in_progress" ? " (atual)" : c.status === "finished" ? " (concluído)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="text-[11px] text-slate-500">
+            {role === "admin_master" ? "Todos os agentes" : "Equipe da sua coordenação"} · imóveis distintos visitados no ciclo
+            {visitsLoading ? " · carregando visitas…" : ""}
+          </span>
+        </div>
+
+        {loadError && (
+          <div role="alert" className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+            <span>{loadError}. Os indicadores podem estar incompletos.</span>
+            <Button size="sm" variant="outline" onClick={() => setReloadKey((k) => k + 1)}>Tentar novamente</Button>
+          </div>
+        )}
+
+        {orphanAgents.length > 0 && (
+          <button
+            onClick={() => navigate({ to: "/amostras" })}
+            className="w-full text-left text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2"
+          >
+            ⚠ {orphanAgents.length} agente(s) sem supervisor — amostras pendentes deles ficam na fila "sem supervisor" em Amostras. Toque para vincular.
+          </button>
         )}
 
         <Tabs defaultValue="bairros" className="w-full">
@@ -271,9 +362,11 @@ export function MunicipalIntelligence() {
             <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-2">
               <Layers className="h-3.5 w-3.5" /> Indicadores por supervisor
             </h3>
-            {supervisorRows.length === 0 ? (
+            {loading ? (
+              <div className="py-12 text-center text-slate-400 text-sm">Carregando...</div>
+            ) : supervisorRows.length === 0 ? (
               <div className="py-12 text-center text-slate-400 text-sm bg-white rounded-2xl border border-slate-100">
-                Nenhum supervisor cadastrado.
+                Nenhum supervisor vinculado à sua coordenação.
               </div>
             ) : (
               <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden">
@@ -304,34 +397,52 @@ export function MunicipalIntelligence() {
           {/* Ciclos */}
           <TabsContent value="ciclos" className="mt-3 space-y-2">
             <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-2">
-              <CalendarRange className="h-3.5 w-3.5" /> Indicadores por ciclo
+              <CalendarRange className="h-3.5 w-3.5" /> Ciclos — toque para selecionar
             </h3>
             <div className="space-y-2">
-              {cycleRows.map((c) => (
-                <div key={c.id} className="bg-white rounded-xl p-3 border border-slate-100">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <div>
-                      <p className="text-sm font-bold text-slate-900">{c.name}</p>
-                      <p className="text-[10px] text-slate-400">
-                        {c.trabalhados} visitas · {c.focos} focos
-                      </p>
+              {cycles.map((c) => {
+                const isSelected = c.id === selectedCycleId;
+                return (
+                  <button
+                    key={c.id}
+                    onClick={() => setSelectedCycleId(c.id)}
+                    className={`w-full text-left bg-white rounded-xl p-3 border ${isSelected ? "border-blue-400 ring-2 ring-blue-100" : "border-slate-100"}`}
+                  >
+                    <div className="flex items-center justify-between mb-1.5">
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">{c.name} · {c.number}/{c.year}</p>
+                        <p className="text-[10px] text-slate-400">
+                          {isSelected
+                            ? `${totals.trabalhados} imóveis distintos visitados · ${totals.focos} focos confirmados · ${totals.coverage}% de cobertura`
+                            : "Selecione para ver os indicadores deste ciclo"}
+                        </p>
+                      </div>
+                      <Badge
+                        className={`border-none text-[9px] font-black ${
+                          c.status === "in_progress"
+                            ? "bg-emerald-100 text-emerald-700"
+                            : c.status === "finished"
+                              ? "bg-slate-200 text-slate-700"
+                              : "bg-amber-100 text-amber-700"
+                        }`}
+                      >
+                        {c.status === "in_progress" ? "EM ANDAMENTO" : c.status === "finished" ? "CONCLUÍDO" : "AGUARDANDO"}
+                      </Badge>
                     </div>
-                    <Badge
-                      className={`border-none text-[9px] font-black ${
-                        c.status === "in_progress"
-                          ? "bg-emerald-100 text-emerald-700"
-                          : c.status === "finished"
-                            ? "bg-slate-200 text-slate-700"
-                            : "bg-amber-100 text-amber-700"
-                      }`}
-                    >
-                      {c.status === "in_progress" ? "EM ANDAMENTO" : c.status === "finished" ? "CONCLUÍDO" : "AGUARDANDO"}
-                    </Badge>
-                  </div>
-                  <Progress value={c.pct} className="h-1.5" indicatorClassName="bg-blue-500" />
-                  <p className="text-[10px] text-right text-slate-500 font-bold mt-1">{c.pct}% concluído</p>
+                    {isSelected && (
+                      <>
+                        <Progress value={totals.coverage} className="h-1.5" indicatorClassName="bg-blue-500" />
+                        <p className="text-[10px] text-right text-slate-500 font-bold mt-1">{totals.coverage}% de cobertura</p>
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+              {!loading && cycles.length === 0 && (
+                <div className="py-12 text-center text-slate-400 text-sm bg-white rounded-2xl border border-slate-100">
+                  Nenhum ciclo cadastrado.
                 </div>
-              ))}
+              )}
             </div>
           </TabsContent>
 

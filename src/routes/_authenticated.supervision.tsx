@@ -1,7 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { safeGetUser } from "@/lib/offline/safe-auth";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
-import { OfflineNotAvailable } from "@/components/OfflineNotAvailable";
 import { SupervisionDashboard } from "@/components/supervision/SupervisionDashboard";
 import { OperationalDashboard } from "@/components/supervision/OperationalDashboard";
 import { AgentProductionRanking } from "@/components/supervision/AgentProductionRanking";
@@ -35,14 +34,14 @@ function SupervisionPage() {
   const navigate = Route.useNavigate();
   const activeTab: SupervisionTab = tab ?? "equipe";
 
-  // ⛔ Bloquear acesso offline: Supervision requer conexão
-  if (!online) {
-    return <OfflineNotAvailable feature="Dashboard de Supervisão" />;
-  }
+  // Offline: supervisão SOMENTE LEITURA a partir do snapshot gravado no
+  // último acesso online (aba Equipe). Operacional/Produção buscam no
+  // servidor e ficam desabilitadas; nenhuma escrita é feita offline.
+  const visibleTab: SupervisionTab = online ? activeTab : "equipe";
   return (
     <div className="w-full h-full pb-20">
       <Tabs
-        value={activeTab}
+        value={visibleTab}
         onValueChange={(v) => navigate({ search: { tab: v as SupervisionTab }, replace: true })}
         className="w-full"
       >
@@ -51,16 +50,16 @@ function SupervisionPage() {
             <TabsTrigger value="equipe" className="text-xs data-[state=active]:bg-white data-[state=active]:text-slate-900 text-white/70">
               Equipe
             </TabsTrigger>
-            <TabsTrigger value="operacional" className="text-xs data-[state=active]:bg-white data-[state=active]:text-slate-900 text-white/70">
+            <TabsTrigger disabled={!online} value="operacional" className="text-xs data-[state=active]:bg-white data-[state=active]:text-slate-900 text-white/70">
               Operacional
             </TabsTrigger>
-            <TabsTrigger value="producao" className="text-xs data-[state=active]:bg-white data-[state=active]:text-slate-900 text-white/70">
+            <TabsTrigger disabled={!online} value="producao" className="text-xs data-[state=active]:bg-white data-[state=active]:text-slate-900 text-white/70">
               Produção (DWR)
             </TabsTrigger>
           </TabsList>
         </div>
         <TabsContent value="equipe" className="mt-0">
-          <SupervisionDashboard />
+          <SupervisionDashboard readOnly={!online} />
         </TabsContent>
         <TabsContent value="operacional" className="mt-0 px-4 py-5 bg-background min-h-screen">
           <OperationalDashboard />

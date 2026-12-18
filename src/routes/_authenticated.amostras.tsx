@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { getFocusSamples, getFocusSampleCycles, recordFocusResult, identifyFocusDeposits, type FocusSample } from "@/lib/focus-results.functions";
+import { getFocusSamples, getFocusSampleCycles, recordFocusResult, identifyFocusDeposits, getOrphanFocusSamples, linkOrphanAgent, type FocusSample } from "@/lib/focus-results.functions";
 import { readLocalFocusSamples } from "@/lib/focus-local-samples";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { toOperationalDate, getOperationalDate } from "@/lib/operational-date";
@@ -65,6 +65,8 @@ function SamplesPage() {
     <p className="text-sm text-muted-foreground">Agentes acompanham suas coletas; supervisores registram o resultado do laboratório para sua equipe. Coordenadores e administradores podem corrigir com justificativa.</p>
     <p className="text-xs text-muted-foreground">Foco encontrado significa coleta realizada e aguardando análise. Coletas locais aguardam sincronização para aparecer ao supervisor. O resultado é lançado online na visita original, mesmo com a jornada encerrada.</p>
     <p className="text-sm">Escopo: {role === "admin_master" ? "todos os agentes" : role === "coordenador" ? "sua área vinculada" : role === "supervisor" ? "sua equipe" : "suas coletas"}. Resultado por coleta/visita; tubitos não possuem resultados individuais neste cadastro.</p>
+
+    {(role === "coordenador" || role === "admin_master") && online && <OrphanQueue onSelect={setSelected} />}
     {query.data && !query.error && <div className="flex flex-wrap gap-3">{Object.entries(labels).map(([key,label]) => <Button key={key} variant={status === key ? "default" : "outline"} onClick={() => { setStatus(key as typeof status); resetPage(); }}>{label}: {query.data.counts?.[key] ?? 0}</Button>)}</div>}
     {cycleQuery.error && <div role="alert" className="text-destructive text-sm">Falha ao carregar ciclos: {cycleQuery.error.message}<Button variant="outline" onClick={() => void cycleQuery.refetch()}>Tentar novamente</Button></div>}
     <p className="text-xs text-muted-foreground">Contadores respeitam ciclo, agente, período e busca; cada cartão seleciona um resultado.</p>
@@ -164,4 +166,61 @@ function IdentifyDeposits({ sample, onSaved }: { sample: FocusSample; onSaved: (
     <label className="block text-sm">Justificativa da identificação<textarea required minLength={5} maxLength={2000} disabled={busy} className="block w-full rounded border p-2" value={reason} onChange={e => setReason(e.target.value)} /></label>
     <Button disabled={busy || !ids.length}>{busy ? "Confirmando…" : "Identificar depósitos da coleta"}</Button>
   </form>;
+}
+
+/** Fila "sem supervisor": amostras pendentes de agente transferido/desvinculado.
+ *  Só coordenador/admin; vincular o agente a um supervisor tira a coleta do limbo. */
+function OrphanQueue({ onSelect }: { onSelect: (sample: FocusSample) => void }) {
+  const { user, role } = useAuth();
+  const cache = useQueryClient();
+  const fetchOrphans = useServerFn(getOrphanFocusSamples);
+  const link = useServerFn(linkOrphanAgent);
+  const [supervisorByAgent, setSupervisorByAgent] = useState<Record<string, string>>({});
+  const [linkingAgent, setLinkingAgent] = useState<string | null>(null);
+  const orphanQuery = useQuery({
+    queryKey: ["focus-orphan-samples", user?.id, role],
+    enabled: !!user?.id && (role === "coordenador" || role === "admin_master"),
+    queryFn: () => fetchOrphans(),
+  });
+  if (orphanQuery.isLoading) return null;
+  if (orphanQuery.error) return <p role="alert" className="text-destructive text-sm">{orphanQuery.error.message}</p>;
+  const samples = orphanQuery.data?.samples ?? [];
+  const total = orphanQuery.data?.total ?? 0;
+  if (!total) return null;
+  const supervisors = orphanQuery.data?.supervisors ?? [];
+  async function handleLink(agentId: string) {
+    const supervisorId = supervisorByAgent[agentId];
+    if (!supervisorId) { toast.error("Selecione o supervisor para vincular o agente."); return; }
+    setLinkingAgent(agentId);
+    try {
+      await link({ data: { agentId, supervisorId } });
+      toast.success("Agente vinculado ao supervisor. As amostras entram na fila dele.");
+      void cache.invalidateQueries();
+    } catch (error: any) {
+      toast.error(error?.message || "Não foi possível vincular o agente.");
+    } finally { setLinkingAgent(null); }
+  }
+  return <section className="space-y-2 rounded border border-amber-300 bg-amber-50 p-3">
+    <h2 className="font-semibold text-amber-900">⚠ Sem supervisor ({total} amostra(s) pendente(s))</h2>
+    <p className="text-sm text-amber-900">Coletas de agente transferido ou desvinculado: nenhum supervisor as vê na fila dele. Vincule o agente a um supervisor ou lance o resultado aqui.</p>
+    {total > samples.length && <p className="text-xs text-amber-900">Exibindo as {samples.length} mais antigas de {total}.</p>}
+    <div className="grid gap-3 md:grid-cols-2">{samples.map(sample => <Card key={sample.id}><CardContent className="p-4 space-y-2">
+      <p className="font-semibold">Imóvel {sample.property_number} · Quart. {sample.block_number}</p>
+      <p className="text-sm">{sample.street} · {sample.agent_name} (sem supervisor)</p>
+      <p className="text-sm">Coleta: {date(sample.visit_date)} · {sample.cycle_name} · {sample.tubes || 0} tubito(s)</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-sm">Vincular agente a
+          <select className="block border rounded p-2" value={supervisorByAgent[sample.agent_id] ?? ""} onChange={e => setSupervisorByAgent(prev => ({ ...prev, [sample.agent_id]: e.target.value }))}>
+            <option value="">Selecione o supervisor</option>
+            {supervisors.map(sup => <option key={sup.id} value={sup.id}>{sup.name}</option>)}
+          </select>
+        </label>
+        <Button variant="outline" disabled={linkingAgent === sample.agent_id || !supervisors.length} onClick={() => void handleLink(sample.agent_id)}>
+          {linkingAgent === sample.agent_id ? "Vinculando…" : "Vincular"}
+        </Button>
+        <Button variant="outline" onClick={() => onSelect(sample)}>Lançar resultado</Button>
+      </div>
+      {!supervisors.length && <p className="text-xs text-destructive">Nenhum supervisor ativo disponível para vincular.</p>}
+    </CardContent></Card>)}</div>
+  </section>;
 }

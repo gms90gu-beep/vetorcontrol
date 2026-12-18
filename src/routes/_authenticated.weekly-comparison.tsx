@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
 import { getWeeklyComparison, type WeeklyComparisonTotals } from "@/lib/wave-b.functions";
@@ -41,9 +41,14 @@ function WeeklyComparisonPage() {
   const isManager =
     role === "coordenador" || role === "supervisor" || role === "admin_master" || role === "admin";
   const [scope, setScope] = useState<"team" | "self">("team");
+  // Agente cai no escopo "Eu" (o servidor rejeita "Equipe" para agente e a
+  // tela ficava em branco); gestor continua em "Equipe".
+  useEffect(() => {
+    if (role && !isManager) setScope("self");
+  }, [role, isManager]);
   const fetchCompare = useServerFn(getWeeklyComparison);
 
-  const { data, isLoading, isFetching, refetch } = useQuery({
+  const { data, error, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["weekly-comparison", epiWeek, epiYear, scope],
     queryFn: () => fetchCompare({ data: { epiWeek, epiYear, scope } }),
   });
@@ -87,7 +92,12 @@ function WeeklyComparisonPage() {
         </CardContent>
       </Card>
 
-      {isLoading ? (
+      {error ? (
+        <Card><CardContent className="py-8 text-center space-y-3">
+          <p role="alert" className="text-sm text-destructive">{error instanceof Error ? error.message : "Não foi possível carregar o comparativo."}</p>
+          <Button size="sm" variant="outline" onClick={() => refetch()}>Tentar novamente</Button>
+        </CardContent></Card>
+      ) : isLoading ? (
         <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
       ) : !data ? null : (
         <Card>
@@ -137,7 +147,7 @@ function WeeklyComparisonPage() {
       )}
 
       <p className="text-xs text-muted-foreground">
-        Fonte: <code>daily_work_records</code> (epi_week + epi_year). Sem recálculo a partir de visitas.
+        Fonte: <code>daily_work_records</code> de diárias encerradas no intervalo domingo–sábado da SE. Sem recálculo a partir de visitas.
       </p>
     </div>
   );

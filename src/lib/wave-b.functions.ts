@@ -70,14 +70,6 @@ function emptyTotals() {
   };
 }
 
-function sumDepositsJson(j: any): number {
-  if (!j || typeof j !== "object") return 0;
-  return ["a1", "a2", "b", "c", "d1", "d2", "e"].reduce(
-    (acc, k) => acc + (Number((j as any)[k]) || 0),
-    0,
-  );
-}
-
 export const getAgentProduction = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: { from: string; to: string; agentId?: string }) => validateReportRange(input))
@@ -238,13 +230,19 @@ export const getWeeklyComparison = createServerFn({ method: "POST" })
       // essas colunas são recalculadas por trigger no banco usando semana ISO
       // (segunda-domingo), divergente do padrão SINAN usado aqui e no restante do app.
       const { start, end } = epiWeekToDateRange(week, year);
-      const { data: rows, error } = await supabase
+      // Só diária ENCERRADA (mesmo filtro do ranking): diária aberta da
+      // semana atual inflava o comparativo. Paginação completa para não
+      // truncar no limite de linhas da API.
+      const rows = await readAllQueryPages<any>(supabase
         .from("daily_work_records")
         .select("*")
         .in("agent_id", agentIds)
         .gte("work_date", start)
-        .lte("work_date", end);
-      if (error) throw new Error(error.message);
+        .lte("work_date", end)
+        .eq("status", "completed")
+        .not("end_time", "is", null)
+        .order("work_date")
+        .order("id"));
       for (const r of (rows ?? []) as any[]) {
         totals.records += 1;
         totals.properties_worked += Number(r.properties_worked) || 0;
@@ -258,7 +256,7 @@ export const getWeeklyComparison = createServerFn({ method: "POST" })
         totals.tubitos_collected += Number(r.tubitos_collected) || 0;
         totals.larvae_collected += Number(r.larvae_collected) || 0;
         totals.cargas_collected += Number(r.cargas_collected) || 0;
-        totals.deposits_total += sumDepositsJson(r.deposits_by_type);
+        totals.deposits_total += dailyDepositTotal(r);
       }
       return totals;
     };

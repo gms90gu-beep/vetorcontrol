@@ -3,6 +3,16 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
 import { assertMasterRole } from "@/lib/admin-policy";
 
+/**
+ * Finaliza o ciclo e inicia o próximo na MESMA transação (RPC
+ * finish_cycle_and_start_next, migration 0026): bloqueia com jornadas
+ * abertas/análises pendentes listadas, reaproveita ou cria o próximo ciclo
+ * (com semanas) e garante um único ciclo 'in_progress'.
+ *
+ * A RPC roda com o cliente do usuário (auth.uid() = admin) e valida papel e
+ * conta ativa no banco. Sem a migration aplicada, nada é finalizado — a UI
+ * não promete mais um próximo ciclo que não existe.
+ */
 export const finishCycle = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: { cycleId: string }) => z.object({ cycleId: z.string().uuid() }).parse(input))
@@ -11,33 +21,20 @@ export const finishCycle = createServerFn({ method: "POST" })
     const { data: allowed, error: roleError } = await supabase.rpc("has_role", { _user_id: userId, _role: "admin_master" });
     if (roleError) throw new Error(roleError.message);
     assertMasterRole(allowed ? "admin_master" : "");
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    const { data: cycle, error: cycleError } = await supabaseAdmin
-      .from("cycles")
-      .select("id, status, name")
-      .eq("id", data.cycleId)
-      .maybeSingle();
-    if (cycleError) throw new Error(cycleError.message);
-    if (!cycle) throw new Error("Ciclo não encontrado.");
-    if (cycle.status === "finished") return { success: true, alreadyFinished: true };
-
-    const { error: updateError } = await supabaseAdmin
-      .from("cycles")
-      .update({ status: "finished" })
-      .eq("id", data.cycleId);
-    if (updateError) throw new Error(updateError.message);
-
-    const { data: actor } = await supabaseAdmin.from("profiles").select("email").eq("id", userId).maybeSingle();
-    const { error: auditError } = await supabaseAdmin.from("audit_log").insert({
-      actor_id: userId,
-      actor_email: actor?.email ?? null,
-      target_id: data.cycleId,
-      action: "finish_cycle",
-      entity: "cycle",
-      metadata: { previous_status: cycle.status, name: cycle.name },
+    const { data: result, error } = await (supabase as any).rpc("finish_cycle_and_start_next", {
+      p_cycle: data.cycleId,
     });
-    if (auditError) throw new Error(`Ciclo atualizado, mas a auditoria falhou: ${auditError.message}`);
-
-    return { success: true, alreadyFinished: false };
+    if (error) {
+      if (["PGRST202", "42883", "42P01"].includes(error.code)) {
+        throw new Error("Finalizar iniciando o próximo ciclo ainda aguarda a migration 0026 no banco (aplicar pelo chat do Lovable). Nenhum ciclo foi alterado.");
+      }
+      throw new Error(error.message);
+    }
+    return {
+      success: true,
+      alreadyFinished: Boolean(result?.already_finished),
+      nextCycleName: (result?.next_name as string | undefined) ?? null,
+      nextCycleCreated: Boolean(result?.next_created),
+    };
   });

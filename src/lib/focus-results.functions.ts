@@ -37,6 +37,7 @@ export interface FocusSample {
   status: "pending" | "positive" | "negative" | "inconclusive";
   can_record: boolean; can_correct: boolean;
   needs_focus_identification?: boolean;
+  orphan?: boolean;
   inspected_deposits?: { id: string; type_code: string; quantity: number }[];
   deposits: { id: string; type_code: string; quantity: number; positive: boolean }[];
   history: { status: string; analysis_date: string; reference: string; reason: string; actor: string; recorded_at: string; positive_deposit_ids?: string[] }[];
@@ -73,4 +74,40 @@ export const identifyFocusDeposits = createServerFn({ method: "POST" })
     const { error } = await (context.supabase as any).rpc("identify_focus_deposits", { p_visit: data.visitId, p_deposits: data.depositIds, p_reason: data.reason });
     if (error) throw new Error(error.message);
     return { saved: true };
+  });
+
+/** Fila "sem supervisor": amostras pendentes de agente órfão (coordenador/admin). */
+export const getOrphanFocusSamples = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const client = context.supabase as any;
+    const { data: actor, error: actorError } = await client.from("profiles").select("is_active, role").eq("id", context.userId).single();
+    if (actorError || actor?.is_active !== true) throw new Error("Conta desativada ou acesso indisponível");
+    if (!["coordenador", "admin_master"].includes(actor.role)) {
+      return { samples: [] as FocusSample[], total: 0, supervisors: [] as { id: string; name: string }[] };
+    }
+    const { data: result, error } = await client.rpc("list_orphan_focus_samples");
+    if (error) {
+      if (["PGRST202", "42883", "42P01"].includes(error.code)) throw new Error("A fila sem supervisor ainda aguarda a migration 0026 no banco. As coletas permanecem preservadas.");
+      throw new Error(`Não foi possível carregar a fila sem supervisor: ${error.message}`);
+    }
+    return {
+      samples: (result?.samples ?? []) as FocusSample[],
+      total: Number(result?.total ?? 0),
+      supervisors: (result?.supervisors ?? []) as { id: string; name: string }[],
+    };
+  });
+
+export const linkOrphanAgent = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ agentId: z.string().uuid(), supervisorId: z.string().uuid() }))
+  .handler(async ({ data, context }) => {
+    const { error } = await (context.supabase as any).rpc("link_orphan_agent", {
+      p_agent: data.agentId, p_supervisor: data.supervisorId,
+    });
+    if (error) {
+      if (["PGRST202", "42883", "42P01"].includes(error.code)) throw new Error("Vincular agente órfão ainda aguarda a migration 0026 no banco.");
+      throw new Error(error.message);
+    }
+    return { linked: true };
   });
