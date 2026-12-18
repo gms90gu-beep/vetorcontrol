@@ -41,7 +41,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { OpenSessionModal, type OpenSessionInfo } from "@/components/field-work/OpenSessionModal";
 import { OperationalPanel } from "@/components/field-work/OperationalPanel";
 import { getOperationalBlockStatus, logBlockStatusShared } from "@/lib/operational-block-status";
-import { getOperationalDate, isOperationalDateInWindow, MAX_FUTURE_PRODUCTION_DAYS } from "@/lib/operational-date";
+import { getOperationalDate, isOperationalDateInWindow, operationalDateBoundsUtcIso, MAX_FUTURE_PRODUCTION_DAYS } from "@/lib/operational-date";
 import { ensureExpiredSessionsClosed } from "@/lib/session-expiry";
 
 export const Route = createFileRoute("/_authenticated/field-work")({
@@ -158,27 +158,34 @@ async function assessSessionForResume(
     // pendências nas visitas.
 
     // Imóveis do quarteirão
+    // Query falhada NUNCA fecha a sessão: sem imóveis/visitas confirmados,
+    // pendentes calculados como 0 fechariam a jornada sozinhos. Erro aqui
+    // cai no catch e devolve "resumed" (modal decide com o agente).
     let propertyIds: string[] = [];
     if (session?.block_id) {
-      const { data: props } = await supabase
+      const { data: props, error: propsError } = await supabase
         .from("properties")
         .select("id")
         .eq("block_id", session.block_id);
+      if (propsError) throw propsError;
       propertyIds = (props || []).map((p: any) => p.id);
     }
-
-    // Visitas da Data da Produção para esses imóveis (fonte da verdade)
-    let visits: any[] = [];
-    if (propertyIds.length > 0) {
-      const { data: vs } = await supabase
-        .from("visits")
-        .select("id, property_id, status, visit_date, is_recovery")
-        .eq("agent_id", session.user_id)
-        .gte("visit_date", `${session.session_date}T00:00:00`)
-        .lte("visit_date", `${session.session_date}T23:59:59.999`)
-        .in("property_id", propertyIds);
-      visits = vs || [];
+    if (propertyIds.length === 0) {
+      return decide("resumed", true, "sem imóveis confirmados do quarteirão — não fechar automaticamente");
     }
+
+    // Visitas da Data da Produção para esses imóveis (fonte da verdade),
+    // com bounds operacionais com fuso (-03:00), nunca string sem fuso.
+    const dayBounds = operationalDateBoundsUtcIso(session.session_date);
+    const { data: vs, error: visitsError } = await supabase
+      .from("visits")
+      .select("id, property_id, status, visit_date, is_recovery")
+      .eq("agent_id", session.user_id)
+      .gte("visit_date", dayBounds.startIso)
+      .lte("visit_date", dayBounds.endIso)
+      .in("property_id", propertyIds);
+    if (visitsError) throw visitsError;
+    const visits: any[] = vs || [];
 
     const canonical = getOperationalBlockStatus({
       propertyIds,
@@ -191,12 +198,13 @@ async function assessSessionForResume(
     );
 
     // DWR
-    const { data: dwr } = await supabase
+    const { data: dwr, error: dwrError } = await supabase
       .from("daily_work_records")
       .select("id, status, end_time, properties_worked")
       .eq("agent_id", session.user_id)
       .eq("work_date", session.session_date)
       .maybeSingle();
+    if (dwrError) throw dwrError;
     const dwrClosed = !!dwr && ((dwr as any).status === "completed" || !!(dwr as any).end_time);
 
     // Operational block status (RPC opcional) + auditoria RPC × Snapshot
@@ -374,6 +382,7 @@ function FieldWorkPage() {
   const [openSession, setOpenSession] = useState<OpenSessionInfo | null>(null);
   const [openSessionModal, setOpenSessionModal] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [staleOpenSession, setStaleOpenSession] = useState<any | null>(null);
 
   // Inicialização: usuário + blocos + retomada de jornadas pausadas
   useEffect(() => {
@@ -402,66 +411,64 @@ function FieldWorkPage() {
         // sessão duplicada pro mesmo quarteirão/data ao clicar "Iniciar"
         // de novo (ver checagem em handleStart mais abaixo).
         try {
-          const pausedRows = await readVisitSessions(user.id, {
+          const openRows = await readVisitSessions(user.id, {
             name: "field_work_sessions",
             remote: () =>
               supabase
                 .from("field_work_sessions")
                 .select("id, status, session_date, cycle_id, week_id, block_id, block_number, property_count, street_name, created_at, started_at, user_id, updated_at")
                 .eq("user_id", user.id)
-                .eq("status", "paused")
+                .in("status", ["in_progress", "paused"])
                 .order("updated_at", { ascending: false }) as any,
-            filter: (r) => r.user_id === user.id && r.status === "paused",
+            filter: (r) => r.user_id === user.id && ["in_progress", "paused"].includes(r.status),
           });
-          // Ignora jornadas pausadas fora da janela permitida para que uma
-          // jornada antiga não esconda uma jornada válida mais recente.
-          const paused = (pausedRows ?? [])
-            .filter((row: any) => isWithinResumeWindow(row?.session_date))
-            .slice()
-            .sort((a: any, b: any) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""))[0] ?? null;
-          if (paused) {
-            console.log("[JOURNEY_RESUMED]", {
-              user_id: user.id,
-              session_id: (paused as any).id,
-              block_id: (paused as any).block_id,
-              block_number: (paused as any).block_number,
-              cycle_id: (paused as any).cycle_id,
-              session_date: (paused as any).session_date,
-              previous_status: "paused",
-              new_status: "prompt",
-            });
+          const open = [...(openRows ?? [])].sort(
+            (a: any, b: any) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")),
+          );
+          const alignDate = (sessionDate: string) => {
+            const [y, m, d] = sessionDate.split("-").map(Number);
+            if (y && m && d) setDate(new Date(y, m - 1, d));
+          };
 
-            // Uma jornada pausada fora de hoje mantém sua própria Data da
-            // Produção selecionada, seja retroativa ou de amanhã. Antes, assessSessionForResume era
-            // chamada sem referenceDate (usando "hoje"), então a decisão saía
-            // sempre "blocked_by_date", o modal nunca aparecia e a jornada
-            // ficava presa em `paused` — nenhuma tela reconhecia jornada ativa
-            // e o agente recebia "Inicie uma jornada de trabalho primeiro".
-            // Agora usamos a própria Data da Produção da sessão como
-            // referência quando ela está dentro da janela permitida, e
-            // alinhamos o seletor de data da tela a ela.
-            const pausedDate = String((paused as any).session_date || "");
-            const todayStr = getOperationalDate();
-            let referenceDate = todayStr;
-            if (pausedDate && pausedDate !== todayStr && isWithinResumeWindow(pausedDate)) {
-              const [py, pm, pd] = pausedDate.split("-").map(Number);
-              const pausedAsDate = py && pm && pd ? new Date(py, pm - 1, pd) : null;
-              if (pausedAsDate) {
-                referenceDate = pausedDate;
-                setDate(pausedAsDate);
-                console.log("[JOURNEY_RESUME_PRODUCTION_DATE]", {
-                  session_id: (paused as any).id,
-                  session_date: pausedDate,
-                  operational_today: todayStr,
-                });
-              }
-            }
-
-            const decision = await assessSessionForResume(paused, referenceDate);
+          // 1) Jornada em andamento: restaura direto no painel operacional,
+          // sem exigir reselecionar data+quarteirão. assessSessionForResume
+          // só barra se o quarteirão já estiver concluído nas visitas
+          // (query falhada nunca fecha — ver assessSessionForResume).
+          const inProgress = open.find((r: any) => r.status === "in_progress") ?? null;
+          if (inProgress && isWithinResumeWindow(inProgress.session_date)) {
+            const decision = await assessSessionForResume(inProgress, inProgress.session_date);
             if (decision.show) {
-              setOpenSession(paused as any);
+              alignDate(String(inProgress.session_date));
+              setActiveSession(inProgress);
+              return;
+            }
+          }
+
+          // 2) Pausada dentro da janela −5/+1: modal de retomada (fluxo atual).
+          const pausedInWindow = open.find(
+            (r: any) => r.status === "paused" && isWithinResumeWindow(r.session_date),
+          ) ?? null;
+          if (pausedInWindow) {
+            alignDate(String(pausedInWindow.session_date));
+            const decision = await assessSessionForResume(pausedInWindow, pausedInWindow.session_date);
+            if (decision.show) {
+              setOpenSession(pausedInWindow as any);
               setOpenSessionModal(true);
             }
+            return;
+          }
+
+          // 3) Aberta fora da janela (pausada antiga ou em andamento
+          // esquecida): nunca some em silêncio. Aviso + modal com saída
+          // (encerrar); retomar fora da janela é barrado no onContinue.
+          const staleOpen = inProgress ?? open.find((r: any) => r.status === "paused") ?? null;
+          if (staleOpen) {
+            setStaleOpenSession(staleOpen);
+            setOpenSession(staleOpen as any);
+            setOpenSessionModal(true);
+            toast.warning(
+              `Jornada ${staleOpen.status === "paused" ? "pausada" : "em andamento"} fora da janela permitida (Q. ${staleOpen.block_number ?? "—"}, ${staleOpen.session_date}). Encerre essa jornada para iniciar outra.`,
+            );
           }
         } catch (e) {
           console.warn("[JOURNEY_RESUMED_ERR]", e);
@@ -671,15 +678,20 @@ function FieldWorkPage() {
 
   const canStart = !!(date && selectedBlockId && autoCycle && autoWeek && !computing);
 
-  async function activeElsewhere(owner:string,day:string,block:string) {
+  // Trava de jornada única no cliente: qualquer sessão aberta
+  // (in_progress OU paused, Dexie+remoto, qualquer data/quarteirão)
+  // força retomar/pausar/encerrar antes de abrir outra. Não mexe no
+  // trigger do banco (decisão pendente).
+  async function activeElsewhere(owner:string,day:string,block:string,sessionId?:string|null) {
     const rows=await readVisitSessions(owner,{
       name:"field_work_sessions",
-      remote:()=>supabase.from("field_work_sessions").select("*").eq("user_id",owner).eq("session_date",day).eq("status","in_progress") as any,
-      filter:r=>r.user_id===owner && r.session_date===day && r.status==="in_progress",
+      remote:()=>supabase.from("field_work_sessions").select("*").eq("user_id",owner).in("status",["in_progress","paused"]) as any,
+      filter:r=>r.user_id===owner && ["in_progress","paused"].includes(r.status),
     });
-    const other=otherJourney(rows,owner,day,block);
+    const other=otherJourney(rows,owner,day,block,sessionId);
     if (!other) return false;
-    toast.info("Jornada ativa no quarteirão "+other.block_number+". Pause ou encerre antes de trocar.",{action:{label:"Retomar",onClick:()=>{setOpenSession(other);setOpenSessionModal(true);}}});
+    const label=other.status==="paused"?"pausada":"em andamento";
+    toast.info(`Jornada ${label} no quarteirão ${other.block_number ?? "—"} (${other.session_date}). Retome, pause ou encerre antes de abrir outra.`,{action:{label:"Abrir jornada",onClick:()=>{setOpenSession(other);setOpenSessionModal(true);}}});
     return true;
   }
 
@@ -877,6 +889,24 @@ function FieldWorkPage() {
       </div>
 
       <div className="space-y-6 px-1">
+        {staleOpenSession && (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+            <p className="font-bold">Jornada aberta fora da janela permitida</p>
+            <p className="mt-1 text-xs">
+              Quarteirão {staleOpenSession.block_number ?? "—"} · {staleOpenSession.session_date} ·{" "}
+              {staleOpenSession.status === "paused" ? "pausada" : "em andamento"}. Ela continua aberta e
+              bloqueia uma nova jornada. Encerre essa jornada para liberar o início.
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3 border-amber-400 text-amber-900"
+              onClick={() => { setOpenSession(staleOpenSession); setOpenSessionModal(true); }}
+            >
+              Abrir jornada para encerrar
+            </Button>
+          </div>
+        )}
         {/* Data da Produção — passo 1 */}
         <div className="space-y-3">
           <label className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 ml-1">
@@ -1099,7 +1129,12 @@ function FieldWorkPage() {
         cycleLabel={openSession && autoCycle?.id === openSession.cycle_id ? `Ciclo ${autoCycle.number}` : undefined}
         weekLabel={openSession && autoWeek?.id === openSession.week_id ? `Semana ${autoWeek.number}/8` : undefined}
         onContinue={async (s) => {
+          if (!isWithinResumeWindow(s.session_date)) {
+            toast.error("Esta jornada está fora da janela permitida (−5/+1 dia) e não pode ser retomada. Encerre a jornada neste modal para iniciar outra.");
+            return;
+          }
           setOpenSessionModal(false);
+          setStaleOpenSession(null);
           // Se a jornada estava PAUSED, reativa para in_progress PRESERVANDO a
           // Data da Produção original. Antes, o session_date era reescrito para
           // hoje — o que destruía a Data da Produção de uma jornada retroativa
@@ -1109,7 +1144,7 @@ function FieldWorkPage() {
           if (wasPaused) {
             const keptDate = s.session_date || getOperationalDate();
             try {
-              if(!userId || await activeElsewhere(userId,keptDate,(s as any).block_id))return;
+              if(!userId || await activeElsewhere(userId,keptDate,(s as any).block_id,s.id))return;
               await updateOffline("field_work_sessions", s.id, {
                 status: "in_progress",
                 updated_at: new Date().toISOString(),
@@ -1144,6 +1179,7 @@ function FieldWorkPage() {
         onFinished={() => {
           setOpenSessionModal(false);
           setOpenSession(null);
+          setStaleOpenSession(null);
           toast.info("Você já pode iniciar uma nova jornada.");
         }}
         onCancel={() => setOpenSessionModal(false)}

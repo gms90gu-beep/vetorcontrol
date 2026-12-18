@@ -40,6 +40,26 @@ export interface ShiftValidationReport {
   };
 }
 
+/**
+ * Contador de mutações escopado ao encerramento: só conta mutações do
+ * agente/dia em validação (visitas da jornada, a própria sessão, DWR e
+ * RPC de pendências do agente). Antes contava a fila inteira do
+ * aparelho, incluindo mutações de outros dias/contextos.
+ */
+export function mutationBelongsToShiftScope(
+  mutation: any,
+  scope: { userId: string; sessionId?: string | null; visitIds: Set<string> },
+): boolean {
+  const payload = mutation?.payload ?? {};
+  if (payload.agent_id === scope.userId || payload.user_id === scope.userId) return true;
+  if (payload.p_agent_id === scope.userId) return true;
+  if (scope.sessionId && (mutation?.pk === scope.sessionId || payload.id === scope.sessionId)) return true;
+  if (payload.visit_id && scope.visitIds.has(payload.visit_id)) return true;
+  if (payload.id && scope.visitIds.has(payload.id)) return true;
+  if (mutation?.pk && scope.visitIds.has(mutation.pk)) return true;
+  return false;
+}
+
 export async function runShiftValidation(
   scope: ShiftValidationScope,
 ): Promise<ShiftValidationReport> {
@@ -47,12 +67,22 @@ export async function runShiftValidation(
 
   // ── Imóveis do quarteirão ──────────────────────────────────────────────
   const allProps = await listLocal<any>("properties");
-  const propsInScope = allProps.filter((p) => {
-    if (scope.blockId && p.block_id) return String(p.block_id) === String(scope.blockId);
+  const allPropIds = new Set(allProps.map((p) => p.id));
+  // Candidatos por block_id (verdade) ou pelo número (legado/homônimos).
+  // Imóvel com o mesmo número mas block_id de outra localidade é
+  // divergente de verdade — antes o filtro por block_id o excluía antes
+  // da checagem e PROPERTY_BLOCK_MISMATCH era inalcançável.
+  const candidates = allProps.filter((p) => {
+    if (scope.blockId && p.block_id && String(p.block_id) === String(scope.blockId)) return true;
     if (scope.blockNumber && p.block_number != null)
       return String(p.block_number) === String(scope.blockNumber);
     return false;
   });
+  const mismatched = scope.blockId
+    ? candidates.filter((p) => p.block_id && String(p.block_id) !== String(scope.blockId))
+    : [];
+  const mismatchedIds = new Set(mismatched.map((p) => p.id));
+  const propsInScope = candidates.filter((p) => !mismatchedIds.has(p.id));
   const propIds = new Set(propsInScope.map((p) => p.id));
 
   if (propsInScope.length === 0) {
@@ -63,23 +93,17 @@ export async function runShiftValidation(
     });
   }
 
-  // Imóveis com block_id incorreto
-  if (scope.blockId) {
-    const mismatched = propsInScope.filter(
-      (p) => p.block_id && String(p.block_id) !== String(scope.blockId),
-    );
-    if (mismatched.length > 0) {
-      issues.push({
-        code: "PROPERTY_BLOCK_MISMATCH",
-        severity: "error",
-        message: `${mismatched.length} imóvel(is) com quarteirão divergente.`,
-        count: mismatched.length,
-      });
-    }
+  if (mismatched.length > 0) {
+    issues.push({
+      code: "PROPERTY_BLOCK_MISMATCH",
+      severity: "error",
+      message: `${mismatched.length} imóvel(is) com o mesmo número de quarteirão, mas de outra localidade (block_id divergente).`,
+      count: mismatched.length,
+    });
   }
 
   // ── Visitas da jornada ─────────────────────────────────────────────────
-  const visits = await listLocal<any>("visits", (v) => {
+  const dayVisits = await listLocal<any>("visits", (v) => {
     if (v.agent_id !== scope.userId) return false;
     // Comparação em America/Sao_Paulo (toOperationalDate), nunca slice(0,10) cru:
     // visit_date é timestamptz (UTC) — cortar a string sem fuso desloca visitas
@@ -88,12 +112,16 @@ export async function runShiftValidation(
     if (toOperationalDate(v.visit_date) !== scope.workDate) return false;
     if (scope.sessionId && v.field_work_session_id && v.field_work_session_id !== scope.sessionId)
       return false;
-    if (propIds.size > 0 && v.property_id && !propIds.has(v.property_id)) return false;
     return true;
   });
-
-  // Visitas órfãs (property_id sem imóvel local)
-  const orphans = visits.filter((v) => v.property_id && !propIds.has(v.property_id));
+  // Visitas órfãs de verdade: property_id sem imóvel local. Antes o
+  // filtro de escopo excluía essas visitas antes da checagem e
+  // ORPHAN_VISITS era inalcançável. Visita de outro quarteirão do mesmo
+  // dia (imóvel existe localmente) não é órfã — só fica fora do escopo.
+  const orphans = dayVisits.filter((v) => v.property_id && !allPropIds.has(v.property_id));
+  const visits = dayVisits.filter(
+    (v) => !v.property_id || propIds.size === 0 || propIds.has(v.property_id),
+  );
   if (orphans.length > 0) {
     issues.push({
       code: "ORPHAN_VISITS",
@@ -207,9 +235,13 @@ export async function runShiftValidation(
     });
   }
 
-  // ── Fila de sincronização ─────────────────────────────────────────────
-  const pendingMutations = await db.mutations.where("status").equals("pending").count();
-  const failedMutations = await db.mutations.where("status").equals("error").count();
+  // ── Fila de sincronização (escopada a este encerramento) ─────────────
+  const allMutations = await db.mutations.toArray();
+  const scopedMutations = allMutations.filter((m) =>
+    mutationBelongsToShiftScope(m, { userId: scope.userId, sessionId: scope.sessionId, visitIds }),
+  );
+  const pendingMutations = scopedMutations.filter((m) => m.status === "pending").length;
+  const failedMutations = scopedMutations.filter((m) => m.status === "error").length;
 
   // Fila aguardando envio — apenas AVISO (pode estar offline).
   if (pendingMutations > 0) {

@@ -51,16 +51,63 @@ export interface DepositPayload {
   is_eliminated?: boolean;
 }
 
+/**
+ * Salvar fora de "visitado + L. Índice" não pode apagar a coleta em
+ * silêncio: se a visita existente tem depósitos e o novo salvamento vem
+ * sem depósitos porque o status/atividade mudou, os depósitos (e o
+ * foco/coleta) são preservados — salvo confirmação explícita do agente
+ * (`allowClearDeposits`), que é o único caminho que apaga a coleta.
+ * Dentro de "visitado + L. Índice", desmarcar tudo continua apagando,
+ * porque aí a seleção vazia é a edição intencional do checklist.
+ */
+export function shouldPreserveCollection(
+  visit: Pick<VisitPayload, "status" | "activity_type">,
+  deposits: DepositPayload[],
+  existingDepositCount: number,
+  allowClearDeposits?: boolean,
+): boolean {
+  if (allowClearDeposits) return false;
+  if (deposits.length > 0 || existingDepositCount === 0) return false;
+  return !(visit.status === "visited" && visit.activity_type === "infestation_survey");
+}
+
 export async function saveVisitOffline(
   existingId: string | null,
   visit: VisitPayload,
   deposits: DepositPayload[],
+  opts?: { allowClearDeposits?: boolean },
 ) {
   // Domain rule: finding focus already means material was collected. Preserve laboratory status.
   if (visit.has_focus) visit = { ...visit, sample_collected: true };
   console.log("[SAVE_VISIT_ENTER]", { existingId, visit, depositsCount: deposits.length });
   try {
     let visitId = existingId;
+
+    if (existingId) {
+      const existingDeposits = await listLocal<any>("visit_deposits", (r) => r.visit_id === existingId);
+      if (shouldPreserveCollection(visit, deposits, existingDeposits.length, opts?.allowClearDeposits)) {
+        const existingVisitRow = await db.visits.get(existingId);
+        const existingVisit = (existingVisitRow?.data ?? {}) as any;
+        visit = {
+          ...visit,
+          has_focus: existingVisit.has_focus ?? visit.has_focus,
+          sample_collected: existingVisit.sample_collected ?? visit.sample_collected,
+          focus_analysis_status: existingVisit.focus_analysis_status ?? visit.focus_analysis_status,
+          tubitos_coletados: existingVisit.tubitos_coletados ?? visit.tubitos_coletados,
+        };
+        deposits = existingDeposits.map((d: any) => ({
+          visit_id: existingId,
+          type_code: d.type_code,
+          description: d.description ?? null,
+          quantity: d.quantity,
+          is_positive: d.is_positive,
+          focus_found: d.focus_found,
+          is_treated: d.is_treated,
+          is_eliminated: d.is_eliminated,
+        }));
+        console.log("[SAVE_VISIT_PRESERVE_COLLECTION]", { existingId, deposits: deposits.length });
+      }
+    }
 
     if (!visitId) {
       const payload = { ...visit, updated_at: new Date().toISOString() };

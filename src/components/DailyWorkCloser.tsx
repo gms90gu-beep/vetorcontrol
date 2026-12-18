@@ -522,15 +522,18 @@ async function loadDayCloseVisits(userId: string, workDate: string): Promise<any
 }
 
 async function loadOpenDayCloseContext(userId: string) {
+  // Jornada pausada também encerra o expediente: antes o contexto só
+  // enxergava in_progress e quem pausou caía em NO_PROPERTIES_LOADED
+  // sem saída.
   const sessions = await listRemoteOrCache<any>({
     name: "field_work_sessions",
     remote: () => supabase
       .from("field_work_sessions")
       .select("*")
       .eq("user_id", userId)
-      .eq("status", "in_progress")
+      .in("status", ["in_progress", "paused"])
       .order("updated_at", { ascending: false }) as any,
-    filter: (session: any) => session.user_id === userId && session.status === "in_progress",
+    filter: (session: any) => session.user_id === userId && ["in_progress", "paused"].includes(session.status),
   });
   const sessionIds = sessions.map((session) => session.id).filter(Boolean);
   const visits = sessionIds.length > 0
@@ -601,7 +604,10 @@ async function loadDayCloseSessions(userId: string, workDate: string, targetSess
 
 function resolveActiveSessionCandidate(sessions: any[], todayOperational: string): any | null {
   if (!sessions.length) return null;
-  const byCreatedDesc = (a: any, b: any) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""));
+  const byCreatedDesc = (a: any, b: any) => {
+    const rank = (s: any) => (s.status === "in_progress" ? 0 : 1);
+    return rank(a) - rank(b) || String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""));
+  };
   const future = sessions.filter((session) =>
     !session.is_retroactive &&
     session.session_date !== todayOperational &&
@@ -1706,7 +1712,7 @@ export function DailyWorkCloser({
             pending: metrics.pendingProperties,
           },
         });
-        __perBlockAudit.push({ block_number: bn, ...metrics });
+        __perBlockAudit.push({ block_number: bn, block_id: s.block_id ?? null, ...metrics });
         __dwrProperties.total += metrics.totalProperties;
         __dwrProperties.visited += metrics.visitedProperties;
         __dwrProperties.pending += metrics.pendingProperties;
@@ -1914,20 +1920,26 @@ export function DailyWorkCloser({
       });
 
       // ─── Diagnóstico rico (snapshot × metrics, agregado + por quarteirão) ───
+      // Chave por block_id (blocos homônimos de localidades diferentes
+      // não se misturam); número só como fallback legado sem block_id.
+      const __blockKey = (blockId: any, blockNumber: any) =>
+        blockId ? `id:${String(blockId)}` : `n:${normalizeBlockNumber(blockNumber)}`;
       const __snapVisitedByBlock = new Map<string, { visited: number; closed: number; focus: number }>();
       for (const v of visitsByAllSessions) {
+        const property = __propertyById.get(v.property_id);
         const bn = __propBlock.get(v.property_id) ?? "";
-        if (!bn) continue;
-        const cur = __snapVisitedByBlock.get(bn) ?? { visited: 0, closed: 0, focus: 0 };
+        if (!property?.block_id && !bn) continue;
+        const key = __blockKey(property?.block_id, bn);
+        const cur = __snapVisitedByBlock.get(key) ?? { visited: 0, closed: 0, focus: 0 };
         const status = String((v as any).status ?? "").toLowerCase();
         if (status === "closed" || status === "fechado") cur.closed += 1;
         else cur.visited += 1;
         if ((v as any).has_focus) cur.focus += 1;
-        __snapVisitedByBlock.set(bn, cur);
+        __snapVisitedByBlock.set(key, cur);
       }
       const __diagBlocks: DayCloseDiagnosticBlock[] = __perBlockAudit.map((m) => {
         const bn = String(m.block_number);
-        const snapB = __snapVisitedByBlock.get(bn) ?? { visited: 0, closed: 0, focus: 0 };
+        const snapB = __snapVisitedByBlock.get(__blockKey(m.block_id, bn)) ?? { visited: 0, closed: 0, focus: 0 };
         const total = Number(m.totalProperties || 0);
         const snapshot: DayCloseDiagnosticSide = {
           total_properties: total,
@@ -2103,6 +2115,39 @@ export function DailyWorkCloser({
       const dwrConflictTarget = "agent_id,work_date";
       console.log("[DWR_UPSERT]", { table: "daily_work_records", agent_id: recordData.agent_id, legacy_agent_id: recordData.legacy_agent_id, work_date: recordData.work_date });
       console.log("[DWR_CONFLICT_TARGET]", { onConflict: dwrConflictTarget, uniqueIndex: "daily_work_records_agent_work_date_key(agent_id, work_date)" });
+      // Dia já encerrado: confirmar antes de sobrescrever a diária.
+      // Antes o upsert substituía o registro sem nenhum aviso.
+      {
+        const localExisting = await listLocal<any>(
+          "daily_work_records",
+          (r) => r.agent_id === recordData.agent_id && r.work_date === recordData.work_date,
+        );
+        let existingClosed = localExisting.some(
+          (r) => r.status === "completed" || !!r.end_time,
+        );
+        if (!existingClosed && isOnline()) {
+          const { data: remoteExisting, error: remoteExistingError } = await supabase
+            .from("daily_work_records")
+            .select("id, status, end_time")
+            .eq("agent_id", recordData.agent_id)
+            .eq("work_date", recordData.work_date)
+            .maybeSingle();
+          if (remoteExistingError) {
+            console.warn("[DAY_CLOSE_DWR_EXISTING_CHECK_ERR]", remoteExistingError.message);
+          } else {
+            existingClosed = !!remoteExisting && (remoteExisting.status === "completed" || !!remoteExisting.end_time);
+          }
+        }
+        if (existingClosed) {
+          const overwrite = window.confirm(
+            `O expediente de ${recordData.work_date} já foi encerrado.\n\nEncerrar de novo sobrescreve a diária já registrada com os números atuais.\n\nDeseja sobrescrever?`,
+          );
+          if (!overwrite) {
+            toast.info("Encerramento cancelado — a diária já registrada foi mantida.");
+            return;
+          }
+        }
+      }
       let savedDaily: any;
       try {
         console.log("[DAY_CLOSE_DWR_PRE]", {
@@ -2209,9 +2254,11 @@ export function DailyWorkCloser({
       // 4) Encerra o expediente: para cada jornada em andamento,
       //    decide PAUSED (imóveis pendentes) x FINISHED (tudo trabalhado).
       console.log("[ENCERRAR] atualizando field_work_sessions");
+      // Só as jornadas do escopo deste encerramento (dia consolidado),
+      // incluindo a pausada — nunca jornadas abertas de outros dias.
       const sessionsToClose = await listLocal<any>(
         "field_work_sessions",
-        (s) => s.user_id === user.id && s.status === "in_progress",
+        (s) => s.user_id === user.id && ["in_progress", "paused"].includes(s.status) && dayAllSessionIds.includes(s.id),
       );
       const localVisitsAll = await listLocal<any>("visits", (v) => v.agent_id === user.id);
 
@@ -2223,13 +2270,20 @@ export function DailyWorkCloser({
       // do mesmo quarteirão e podia marcar o dia como "paused" mesmo com
       // tudo trabalhado, além de depender de s.property_count, que é um
       // snapshot que pode estar desatualizado.
-      const blockMetricsByNumber = new Map<string, any>(
-        (__perBlockAudit || []).map((b: any) => [String(b.block_number), b]),
+      // Decisão por block_id: mapa por block_number trocava o destino
+      // entre quarteirões homônimos de localidades diferentes.
+      const blockMetricsByKey = new Map<string, any>(
+        (__perBlockAudit || []).map((b: any) => [
+          b.block_id ? `id:${String(b.block_id)}` : `n:${normalizeBlockNumber(b.block_number)}`,
+          b,
+        ]),
       );
 
       for (const s of sessionsToClose) {
         const bn = String(s.block_number ?? "");
-        const blockMetrics = blockMetricsByNumber.get(bn);
+        const blockMetrics = blockMetricsByKey.get(
+          s.block_id ? `id:${String(s.block_id)}` : `n:${normalizeBlockNumber(bn)}`,
+        );
 
         let total: number;
         let worked: number;

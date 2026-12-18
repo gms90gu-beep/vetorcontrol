@@ -183,6 +183,13 @@
       "when": 1796764180881,
       "tag": "0025_focos_positivos_por_unidade_deposito",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797617969154,
+      "tag": "0026_excluir_boletim_rg_transacional",
+      "breakpoints": true
     }
   ]
 }

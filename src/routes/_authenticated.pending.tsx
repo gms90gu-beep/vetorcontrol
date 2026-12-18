@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { safeGetUser } from "@/lib/offline/safe-auth";
@@ -7,6 +7,10 @@ import { getActiveCycleForUser } from "@/lib/active-cycle";
 import { translate } from "@/lib/translations";
 import { filterPendencies } from "@/lib/pendency-scope";
 import { saveRecoveryAttemptOffline } from "@/lib/offline/repos/recovery";
+import { readVisitSessions } from "@/lib/offline/visit-sessions";
+import { reserveJourney, confirmJourney } from "@/lib/offline/journey-start";
+import { saveVisitOffline } from "@/lib/offline/repos/visits";
+import { getOperationalDate, getOperationalVisitDate, toOperationalDate } from "@/lib/operational-date";
 import { useAuth } from "@/hooks/useAuth";
 import { listPermittedAgentProfiles } from "@/lib/permitted-agents";
 import {
@@ -48,7 +52,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { getOperationalDate } from "@/lib/operational-date";
 
 export const Route = createFileRoute("/_authenticated/pending")({
   head: () => ({ meta: [
@@ -93,6 +96,7 @@ type PropertyRow = {
   number: string | null;
   street_name: string | null;
   block_number: string | null;
+  block_id?: string | null;
   neighborhood: string | null;
   latitude: number | null;
   longitude: number | null;
@@ -201,7 +205,7 @@ function PendingPage() {
               remote: () =>
                 supabase
                   .from("properties")
-                  .select("id, number, street_name, block_number, neighborhood, latitude, longitude, type")
+                  .select("id, number, street_name, block_number, block_id, neighborhood, latitude, longitude, type")
                   .in("id", propIds) as any,
               filter: (p) => propIds.includes(p.id),
             })
@@ -629,6 +633,7 @@ function NewAttemptDialog({
   onCreated: () => void;
 }) {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [result, setResult] = useState<RecoveryResult>("closed");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
@@ -636,6 +641,17 @@ function NewAttemptDialog({
   const [depositCount, setDepositCount] = useState<string>("");
   const [larvicideAmount, setLarvicideAmount] = useState<string>("");
   const [larvicideUnit, setLarvicideUnit] = useState<string>("g");
+
+  // Estado do diálogo não vaza entre imóveis.
+  useEffect(() => {
+    if (!open) return;
+    setResult("closed");
+    setNotes("");
+    setTreated("");
+    setDepositCount("");
+    setLarvicideAmount("");
+    setLarvicideUnit("g");
+  }, [open, pendency.id]);
 
 
   const submit = async () => {
@@ -660,16 +676,133 @@ function NewAttemptDialog({
         }
       } catch {}
 
-      let finalNotes = notes.trim();
-      if (result === "visited" && treated) {
-        const parts: string[] = [];
-        parts.push(treated === "yes" ? "Tratado: SIM" : "Tratado: NÃO");
-        if (treated === "yes") {
-          if (depositCount) parts.push(`Depósitos tratados: ${depositCount}`);
-          if (larvicideAmount) parts.push(`Larvicida: ${larvicideAmount} ${larvicideUnit}`);
+      if (result === "visited") {
+        // Recuperação vira visita de verdade (análise total 18/12, item
+        // G): abre/cria a visita do dia na jornada do quarteirão e leva
+        // para a tela do imóvel completar checklist/foco. Antes gravava
+        // só a tentativa, com tratamento como texto na observação, e o
+        // imóvel não entrava na produção do dia.
+        const today = getOperationalDate();
+        let blockId = pendency.property?.block_id ?? null;
+        if (!blockId) {
+          const props = await listRemoteOrCache<any>({
+            name: "properties",
+            remote: () => supabase.from("properties").select("id, block_id, block_number").eq("id", pendency.property_id) as any,
+            filter: (row) => row.id === pendency.property_id,
+          });
+          blockId = props[0]?.block_id ?? null;
         }
-        const meta = `[${parts.join(" · ")}]`;
-        finalNotes = finalNotes ? `${finalNotes}\n${meta}` : meta;
+        if (!blockId) {
+          throw new Error("Imóvel sem quarteirão vinculado (block_id). Confira o boletim RG antes de recuperar.");
+        }
+
+        const openSessions = await readVisitSessions(user.id, {
+          name: "field_work_sessions",
+          remote: () => supabase.from("field_work_sessions").select("*").eq("user_id", user.id).in("status", ["in_progress", "paused"]) as any,
+          filter: (row) => row.user_id === user.id && ["in_progress", "paused"].includes(row.status),
+        });
+        const otherOpen = (openSessions ?? []).find((s: any) => String(s.block_id ?? "") !== String(blockId));
+        if (otherOpen) {
+          throw new Error(
+            `Existe jornada ${otherOpen.status === "paused" ? "pausada" : "em andamento"} no quarteirão ${otherOpen.block_number ?? "—"} (${otherOpen.session_date}). Retome, pause ou encerre essa jornada antes de recuperar este imóvel — uma jornada aberta por vez.`,
+          );
+        }
+        let session = (openSessions ?? [])
+          .filter((s: any) => String(s.block_id ?? "") === String(blockId))
+          .sort((a: any, b: any) => (a.status === "in_progress" ? 0 : 1) - (b.status === "in_progress" ? 0 : 1))[0] ?? null;
+
+        if (!session) {
+          // Sem jornada aberta: cria a jornada de hoje deste quarteirão
+          // (mesmo caminho do /field-work) para a visita ter contexto.
+          const activeCycle = await getActiveCycleForUser(user.id);
+          if (!activeCycle?.id) throw new Error("Nenhum ciclo ativo para hoje. Inicie a jornada pelo Trabalho de Campo.");
+          const weekRows = await listRemoteOrCache<any>({
+            name: "weeks",
+            remote: () => supabase.from("weeks").select("*").eq("cycle_id", activeCycle.id) as any,
+            filter: (row) => row.cycle_id === activeCycle.id,
+          });
+          const week = (weekRows ?? []).find((w: any) => w.start_date <= today && today <= w.end_date) ?? null;
+          if (!week?.id) throw new Error("Semana do ciclo não encontrada para hoje. Inicie a jornada pelo Trabalho de Campo.");
+          const blockProps = await listRemoteOrCache<any>({
+            name: "properties",
+            remote: () => supabase.from("properties").select("id, block_id, block_number").eq("block_id", blockId) as any,
+            filter: (row) => String(row.block_id ?? "") === String(blockId),
+          });
+          const nowIso = new Date().toISOString();
+          session = await reserveJourney({
+            user_id: user.id,
+            cycle_id: activeCycle.id,
+            week_id: week.id,
+            block_id: blockId,
+            block_number: pendency.property?.block_number ?? blockProps[0]?.block_number ?? "",
+            street_name: "Logradouro",
+            property_count: blockProps.length,
+            session_date: today,
+            started_at: nowIso,
+            status: "in_progress",
+            is_retroactive: false,
+            retroactive_reason: null,
+            created_at: nowIso,
+            updated_at: nowIso,
+          } as any);
+          await confirmJourney(session);
+        }
+
+        // Visita do dia: reusa a existente deste imóvel/sessão/data ou cria.
+        const existingVisits = await listRemoteOrCache<any>({
+          name: "visits",
+          remote: () => supabase.from("visits").select("*").eq("property_id", pendency.property_id).eq("agent_id", user.id).eq("cycle_id", session.cycle_id).order("visit_date", { ascending: false }) as any,
+          filter: (row) => row.property_id === pendency.property_id && row.agent_id === user.id && row.cycle_id === session.cycle_id,
+        });
+        const existingVisit = (existingVisits ?? []).find(
+          (v: any) => String(v.field_work_session_id ?? "") === String(session.id) || toOperationalDate(v.visit_date) === String(session.session_date),
+        ) ?? null;
+
+        const visitPayload: any = {
+          property_id: pendency.property_id,
+          agent_id: user.id,
+          cycle_id: session.cycle_id,
+          week_id: session.week_id,
+          field_work_session_id: session.id,
+          block_id: blockId,
+          status: "visited",
+          activity_type: existingVisit?.activity_type ?? "routine",
+          visit_date: getOperationalVisitDate(session.session_date, "visits.recovery"),
+          is_recovered: true,
+          notes: notes.trim() || existingVisit?.notes || "",
+        };
+        if (treated === "yes") {
+          visitPayload.treatment_applied = true;
+          visitPayload.treated_deposits = Number(depositCount) || 0;
+          visitPayload.treatment_amount = Number(larvicideAmount) || 0;
+          visitPayload.larvicide_unit = larvicideUnit;
+        } else if (treated === "no" && !existingVisit) {
+          visitPayload.treatment_applied = false;
+        }
+        // Depósitos existentes são preservados pelo saveVisitOffline
+        // quando a atividade não é L. Índice (coleta não some).
+        const visitId = await saveVisitOffline(existingVisit?.id ?? null, visitPayload, []);
+
+        await saveRecoveryAttemptOffline({
+          property_id: pendency.property_id,
+          visit_id: visitId,
+          agent_id: user.id,
+          cycle_id: session.cycle_id,
+          week_id: session.week_id,
+          result,
+          notes: notes.trim() || null,
+          latitude: lat,
+          longitude: lng,
+        });
+        toast.success("Imóvel recuperado — visita do dia aberta. Complete o checklist/foco na tela do imóvel.");
+        onCreated();
+        onOpenChange(false);
+        await navigate({
+          to: "/property/$propertyId",
+          params: { propertyId: pendency.property_id },
+          search: { sessionId: session.id },
+        });
+        return;
       }
 
       await saveRecoveryAttemptOffline({
@@ -679,16 +812,11 @@ function NewAttemptDialog({
         cycle_id: pendency.cycle_id,
         week_id: pendency.week_id,
         result,
-        notes: finalNotes || null,
+        notes: notes.trim() || null,
         latitude: lat,
         longitude: lng,
       });
       toast.success("Tentativa registrada");
-      setNotes("");
-      setResult("closed");
-      setTreated("");
-      setDepositCount("");
-      setLarvicideAmount("");
       onCreated();
 
     } catch (e: any) {
