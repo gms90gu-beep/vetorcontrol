@@ -24,6 +24,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { listPermittedAgentProfiles } from "@/lib/permitted-agents";
 import { useSearch } from "@tanstack/react-router";
 import { readAllQueryPages } from "@/lib/query-pages";
+import { isClosedDaily } from "@/lib/management-metrics";
 
 
 export function ReportsDashboard() {
@@ -140,25 +141,61 @@ export function ReportsDashboard() {
 
       setDailies(rows);
 
-      const sum = (k: string) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+      // KPIs/gráficos SÓ com diária encerrada: diária "Em aberto" não entra
+      // (antes somava produção parcial e pendência repetida dia após dia).
+      const closedRows = rows.filter(isClosedDaily);
+      const sum = (k: string) => closedRows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
       const worked = sum("properties_worked");
       const treated = sum("deposits_treated");
       const focus = sum("positive_foci");
-      const pending = sum("pending_visits");
 
-      const visitable = worked + pending;
-      const coverage = visitable > 0 ? Math.round((worked / visitable) * 100) : 0;
-      const productivity = rows.length > 0 ? Math.round(worked / rows.length) : 0;
+      // Cobertura sobre imóveis DISTINTOS visitados no ciclo/escopo
+      // selecionado, sobre o total de imóveis cadastrados — não mais
+      // worked/(worked+pending) somando pendências repetidas.
+      let coverage = 0;
+      try {
+        const scopedAgentIds = filters.agent !== "all" ? [filters.agent] : permittedIds;
+        const [cycleVisits, allProperties] = await Promise.all([
+          scopedAgentIds.length
+            ? listRemoteOrCache<any>({
+                name: "visits",
+                remote: async () => {
+                  let q = supabase.from("visits").select("id, property_id, status, agent_id, cycle_id, week_id")
+                    .in("agent_id", scopedAgentIds).eq("status", "visited");
+                  if (cycleFilter) q = q.eq("cycle_id", cycleFilter);
+                  if (filters.week !== "all") q = q.eq("week_id", filters.week);
+                  return { data: await readAllQueryPages(q.order("id")), error: null };
+                },
+                filter: (v) => scopedAgentIds.includes(v.agent_id) && v.status === "visited"
+                  && (!cycleFilter || v.cycle_id === cycleFilter)
+                  && (filters.week === "all" || v.week_id === filters.week),
+              })
+            : Promise.resolve([] as any[]),
+          listRemoteOrCache<any>({
+            name: "properties",
+            remote: async () => ({ data: await readAllQueryPages(supabase.from("properties").select("id").order("id")), error: null }),
+          }),
+        ]);
+        if (requestId !== requestSequence.current) return;
+        const distinctVisited = new Set((cycleVisits || []).map((v: any) => v.property_id).filter(Boolean));
+        coverage = allProperties.length > 0
+          ? Math.min(100, Math.round((distinctVisited.size / allProperties.length) * 100))
+          : 0;
+      } catch (coverageError) {
+        console.warn("[REPORT_COVERAGE] falha ao calcular cobertura distinta", coverageError);
+      }
+      const productivity = closedRows.length > 0 ? Math.round(worked / closedRows.length) : 0;
 
       setKpiData({ worked, coverage, focus, treated, productivity });
 
       console.log("[REPORT_COMPARE]", {
-        dashboard_expected: { worked, treated, focus, pending },
+        dashboard_expected: { worked, treated, focus },
         dwr_rows: rows.length,
+        dwr_closed_rows: closedRows.length,
         source: "daily_work_records",
       });
 
-      if (rows.length > 0 && worked === 0 && treated === 0 && focus === 0) {
+      if (closedRows.length > 0 && worked === 0 && treated === 0 && focus === 0) {
         console.warn("[REPORT_INCONSISTENCY]", {
           indicator: "kpis",
           expected: "> 0 (existe produção registrada)",
@@ -191,22 +228,28 @@ export function ReportsDashboard() {
         { name: "Pendente", value: Math.max(0, 100 - coverage) },
       ];
 
-      // Evolução por dia (a partir das diárias)
-      const evolution = rows
-        .slice()
-        .sort((a: any, b: any) => String(a.work_date).localeCompare(String(b.work_date)))
-        .map((r: any) => ({
-          date: format(new Date(`${r.work_date}T12:00:00`), "dd/MM"),
-          visitas: Number(r.properties_worked) || 0,
+      // Evolução POR DIA (soma das diárias encerradas de todos os agentes
+      // naquele dia; antes era um ponto por diária).
+      const byDay = new Map<string, number>();
+      for (const r of closedRows as any[]) {
+        if (!r.work_date) continue;
+        byDay.set(r.work_date, (byDay.get(r.work_date) || 0) + (Number(r.properties_worked) || 0));
+      }
+      const evolution = Array.from(byDay.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([workDate, visitas]) => ({
+          date: format(new Date(`${workDate}T12:00:00`), "dd/MM"),
+          visitas,
         }));
 
       // Ranking de produtividade por agente (top performers do período filtrado)
-      const byAgent = new Map<string, { worked: number; pending: number }>();
-      for (const r of rows as any[]) {
+      const byAgent = new Map<string, { worked: number; closed: number; refused: number }>();
+      for (const r of closedRows as any[]) {
         if (!r.agent_id) continue;
-        const cur = byAgent.get(r.agent_id) || { worked: 0, pending: 0 };
+        const cur = byAgent.get(r.agent_id) || { worked: 0, closed: 0, refused: 0 };
         cur.worked += Number(r.properties_worked) || 0;
-        cur.pending += Number(r.pending_visits) || 0;
+        cur.closed += Number(r.properties_closed) || 0;
+        cur.refused += Number(r.properties_refused) || 0;
         byAgent.set(r.agent_id, cur);
       }
       let production: any[] = [];
@@ -225,9 +268,10 @@ export function ReportsDashboard() {
         }
         production = agentIds
           .map((aid) => {
-            const { worked, pending } = byAgent.get(aid)!;
-            const visitable = worked + pending;
-            const agentCoverage = visitable > 0 ? Math.round((worked / visitable) * 100) : 0;
+            const agentTotals = byAgent.get(aid)!;
+            const attempted = agentTotals.worked + agentTotals.closed + agentTotals.refused;
+            const agentCoverage = attempted > 0 ? Math.round((agentTotals.worked / attempted) * 100) : 0;
+            const { worked } = agentTotals;
             return { name: nameMap.get(aid) || "Agente", visits: worked, coverage: agentCoverage };
           })
           .sort((a, b) => b.visits - a.visits);
@@ -410,7 +454,7 @@ export function ReportsDashboard() {
               Relatórios Diários do Ciclo
             </h3>
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-              Fonte oficial · usada no Boletim Semanal
+              Fonte oficial · usada no Boletim Semanal · KPIs só com diárias encerradas{dailies.some((d: any) => !(d.status === "completed" && d.end_time)) ? ` (${dailies.filter((d: any) => !(d.status === "completed" && d.end_time)).length} em aberto fora dos indicadores)` : ""}
             </p>
           </div>
           <Badge className="bg-emerald-600 text-white font-black text-xs px-3 py-1.5 rounded-lg">

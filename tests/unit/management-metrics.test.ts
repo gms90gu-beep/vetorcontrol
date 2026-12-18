@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { productionTotals, visitActivity, sessionActivity, selectManagementProfiles, validateReportRange, dailyDepositTotal, reconcileIssueCount } from "@/lib/management-metrics";
+import { productionTotals, visitActivity, sessionActivity, selectManagementProfiles, validateReportRange, dailyDepositTotal, reconcileIssueCount, isOrphanAgentProfile, selectOrphanAgentProfiles } from "@/lib/management-metrics";
 
 describe("management production definitions", () => {
   it("counts completed daily records and keeps worked/closed/refused separate", () => {
@@ -61,5 +61,30 @@ describe("scope and period", () => {
   });
   it.each([{ from: "2026-02-30", to: "2026-03-01" }, { from: "2026-10-12", to: "2026-10-11" }, { from: "", to: "2026-10-11" }])("rejects invalid or inverted dates %j", (range) => {
     expect(() => validateReportRange(range)).toThrow(/Período/);
+  });
+});
+
+describe("orphan agents (fila sem supervisor)", () => {
+  const profiles = [
+    { id: "s1", role: "supervisor", is_active: true },
+    { id: "s2", role: "supervisor", is_active: false },
+    { id: "a1", role: "agente", supervisor_id: "s1" },
+    { id: "a2", role: "agente", supervisor_id: null },
+    { id: "a3", role: "agent", supervisor_id: "s2" },
+    { id: "a4", role: "agente", supervisor_id: "missing" },
+    { id: "c1", role: "coordenador", supervisor_id: null },
+  ];
+  it("flags agents without a valid active supervisor", () => {
+    expect(selectOrphanAgentProfiles(profiles).map((p) => p.id)).toEqual(["a2", "a3", "a4"]);
+    expect(isOrphanAgentProfile(profiles[2], profiles)).toBe(false);
+    expect(isOrphanAgentProfile(profiles[6], profiles)).toBe(false);
+  });
+  it("does not widen the coordinator team scope", () => {
+    const scoped = [
+      { id: "s1", role: "supervisor", coordinator_id: "c1" },
+      { id: "a1", role: "agente", supervisor_id: "s1" },
+      { id: "a2", role: "agente", supervisor_id: null },
+    ];
+    expect(selectManagementProfiles(scoped, "c1", "coordenador").map((p) => p.id)).toEqual(["s1", "a1"]);
   });
 });

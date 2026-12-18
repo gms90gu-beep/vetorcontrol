@@ -132,13 +132,22 @@ function CyclesPage() {
 
   const handleFinishCycle = async (cycleId: string) => {
     try {
-      await finishCycleFn({ data: { cycleId } });
-      
-      toast.success("Ciclo concluído! O próximo ciclo será iniciado automaticamente.");
+      const result = await finishCycleFn({ data: { cycleId } });
+      if (result.alreadyFinished) {
+        toast.info("Este ciclo já estava concluído.");
+      } else {
+        toast.success(
+          result.nextCycleName
+            ? `Ciclo concluído! ${result.nextCycleName} iniciado${result.nextCycleCreated ? " (criado agora)" : ""}.`
+            : "Ciclo concluído!",
+        );
+      }
       fetchCycles();
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error finishing cycle:", error);
-      toast.error("Erro ao finalizar ciclo.");
+      // A mensagem do servidor lista as pendências que bloqueiam (jornadas
+      // abertas, análises pendentes) ou a migration pendente.
+      toast.error(error?.message || "Erro ao finalizar ciclo.");
     } finally {
       setCycleToFinish(null);
     }
@@ -330,7 +339,7 @@ function CyclesPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Finalizar {cycleToFinish?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Esta ação marca o ciclo como concluído. O próximo ciclo será iniciado automaticamente. Não é possível desfazer pela tela.
+              Esta ação marca o ciclo como concluído e inicia o próximo ciclo na mesma operação (criando-o com as semanas, se ainda não existir). Se houver jornadas abertas ou análises pendentes neste ciclo, a finalização é bloqueada e as pendências são listadas. Não é possível desfazer pela tela.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -47,6 +47,23 @@ export function selectManagementProfiles(profiles: any[], userId: string, role: 
   return profiles.filter((p) => p.role === "supervisor" ? supervisors.has(p.id)
     : ["agente", "agent"].includes(p.role) && (p.coordinator_id === userId || supervisors.has(p.supervisor_id)));
 }
+/**
+ * Agente "órfão": sem supervisor válido (vínculo nulo, supervisor ausente da
+ * lista conhecida ou desativado). Amostras pendentes de órfão não aparecem na
+ * fila de nenhum supervisor — coordenador/admin as veem na fila "sem
+ * supervisor" de /amostras (RPC list_orphan_focus_samples, migration 0026) e
+ * podem vincular o agente. Isto NÃO amplia selectManagementProfiles: o
+ * escopo de equipe continua só com vínculos explícitos.
+ */
+export function isOrphanAgentProfile(profile: any, profiles: any[]): boolean {
+  if (!["agente", "agent"].includes(profile?.role)) return false;
+  if (!profile.supervisor_id) return true;
+  const supervisor = profiles.find((p) => p.id === profile.supervisor_id);
+  return !supervisor || supervisor.role !== "supervisor" || supervisor.is_active === false;
+}
+export function selectOrphanAgentProfiles(profiles: any[]): any[] {
+  return profiles.filter((p) => isOrphanAgentProfile(p, profiles));
+}
 export function validateReportRange<T extends { from: string; to: string }>(input: T): T {
   const valid = (s: string) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s)
     && !Number.isNaN(Date.parse(`${s}T12:00:00Z`)) && new Date(`${s}T12:00:00Z`).toISOString().slice(0, 10) === s;

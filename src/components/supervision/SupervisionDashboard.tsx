@@ -1,7 +1,6 @@
 import { RgLocalityFilter, rgLocalityKey } from "@/components/rg/RgLocalityFilter";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { listRemoteOrCache, safeSupabaseRead } from "@/lib/offline/repos";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -43,6 +42,11 @@ import { readAllQueryPages } from "@/lib/query-pages";
 import { readManagementProfiles } from "@/lib/management-profiles";
 import { productionTotals, sessionActivity } from "@/lib/management-metrics";
 import { getActiveCycleForUser } from "@/lib/active-cycle";
+import {
+  readSupervisionSnapshot,
+  saveSupervisionSnapshot,
+  snapshotTimeLabel,
+} from "@/lib/offline/supervision-snapshot";
 
 type FilterKey = "all" | "supervisors" | "agents" | "active" | "inactive" | "no_session";
 
@@ -52,13 +56,14 @@ function initials(name?: string | null) {
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "??";
 }
 
-export function SupervisionDashboard() {
+export function SupervisionDashboard({ readOnly = false }: { readOnly?: boolean }) {
   const { user, role, signOut } = useAuth();
   const navigate = useNavigate();
   const sequence = useRef(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [scopeLabel, setScopeLabel] = useState("Carregando escopo");
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [snapshotSavedAt, setSnapshotSavedAt] = useState<string | null>(null);
   const [profile, setProfile] = useState<any>(null);
   const [agents, setAgents] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -85,12 +90,29 @@ export function SupervisionDashboard() {
     fetchAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
     return () => { sequence.current += 1; };
-  }, [user?.id, role]);
+  }, [user?.id, role, readOnly]);
 
   async function fetchAll() {
     const request = ++sequence.current;
     if (!user?.id || !role) return;
     setIsLoading(true); setLoadError(null);
+    if (readOnly) {
+      // Offline: somente leitura do snapshot gravado no último acesso online.
+      const snapshot = await readSupervisionSnapshot(user.id, role);
+      if (request !== sequence.current) return;
+      if (snapshot) {
+        setProfile(snapshot.profile);
+        setScopeLabel(snapshot.scopeLabel);
+        setAgents(snapshot.agents);
+        setSnapshotSavedAt(snapshot.savedAt);
+        setUpdatedAt(snapshotTimeLabel(snapshot.savedAt));
+      } else {
+        setAgents([]);
+        setLoadError("Sem conexão e sem snapshot salvo neste aparelho. Conecte-se uma vez para carregar a equipe; depois a consulta offline fica disponível.");
+      }
+      setIsLoading(false);
+      return;
+    }
     try {
       const { data: prof, error: profileError } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
       if (profileError) throw profileError;
@@ -109,11 +131,21 @@ export function SupervisionDashboard() {
       setProfile(prof);
       setScopeLabel(`${active?.name || (active?.id ? "Ciclo ativo" : "Todos os ciclos")} · produção de diárias encerradas`);
       setUpdatedAt(new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }));
-      setAgents(team.map((agent) => {
+      const teamRows = team.map((agent) => {
         const totals = productionTotals(records.filter((r) => r.agent_id === agent.id));
         return { ...agent, stats: { worked: totals.worked, closed: totals.closed, focus: totals.positive },
           ...sessionActivity(sessions.filter((s) => s.user_id === agent.id), today) };
-      }));
+      });
+      setAgents(teamRows);
+      setSnapshotSavedAt(null);
+      // Snapshot escopado por usuário+papel para consulta offline (somente leitura).
+      void saveSupervisionSnapshot({
+        userId: user.id,
+        role,
+        scopeLabel: `${active?.name || (active?.id ? "Ciclo ativo" : "Todos os ciclos")} · produção de diárias encerradas`,
+        profile: prof,
+        agents: teamRows,
+      });
     } catch (e: any) {
       if (request === sequence.current) { setAgents([]); setLoadError(e.message || "Erro ao carregar equipe"); toast.error(e.message || "Erro ao carregar equipe"); }
     } finally { if (request === sequence.current) setIsLoading(false); }
@@ -270,6 +302,11 @@ export function SupervisionDashboard() {
 
   return (
     <div className="min-h-screen bg-background">
+      {readOnly && (
+        <p role="status" className="bg-amber-100 text-amber-900 text-xs font-bold px-4 py-2.5 text-center">
+          Sem conexão — dados de {snapshotSavedAt ? snapshotTimeLabel(snapshotSavedAt) : "—"}, somente leitura. Ações de escrita ficam desabilitadas até reconectar.
+        </p>
+      )}
       {/* HEADER ESCURO ÚNICO */}
       <div className="bg-auth-background text-white px-[14px] pt-[14px] pb-[14px]">
         {/* Linha superior */}
@@ -353,7 +390,7 @@ export function SupervisionDashboard() {
           </div>
           <Dialog open={isAddingAgent} onOpenChange={setIsAddingAgent}>
             <DialogTrigger asChild>
-              <Button className="h-11 rounded-2xl px-4 font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-sm">
+              <Button disabled={readOnly} title={readOnly ? "Indisponível offline (somente leitura)" : undefined} className="h-11 rounded-2xl px-4 font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-sm">
                 <UserPlus className="mr-1.5 h-4 w-4" /> Novo Agente
               </Button>
             </DialogTrigger>
@@ -443,7 +480,7 @@ export function SupervisionDashboard() {
               variant="ghost"
               size="icon"
               onClick={fetchAll}
-              disabled={isLoading}
+              disabled={isLoading || readOnly}
               aria-label="Atualizar equipe"
               title="Atualizar equipe"
               className="h-7 w-7 shrink-0 text-slate-500"
@@ -572,7 +609,7 @@ export function SupervisionDashboard() {
                   </Button>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-8 w-8">
+                      <Button disabled={readOnly} title={readOnly ? "Indisponível offline (somente leitura)" : undefined} variant="ghost" size="icon" className="h-8 w-8">
                         <MoreVertical className="h-4 w-4 text-slate-400" />
                       </Button>
                     </DropdownMenuTrigger>
