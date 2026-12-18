@@ -187,8 +187,15 @@
     {
       "idx": 26,
       "version": "7",
+      "when": 1797200000000,
+      "tag": "0026_supervisao_coordenacao_fluxo",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
       "when": 1797617969154,
-      "tag": "0026_excluir_boletim_rg_transacional",
+      "tag": "0027_excluir_boletim_rg_transacional",
       "breakpoints": true
     }
   ]

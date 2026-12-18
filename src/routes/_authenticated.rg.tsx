@@ -527,7 +527,7 @@ function RGPage() {
         relatedBlockError: relatedBlockBefore.error,
       });
 
-      // Exclusão transacional via RPC (migration 0026): desvincular
+      // Exclusão transacional via RPC (migration 0027): desvincular
       // imóveis + excluir o boletim numa transação só, conferindo as
       // linhas afetadas. Sem a migration aplicada, o erro é explícito —
       // nunca volta ao caminho antigo que deixava imóveis órfãos.
@@ -538,7 +538,7 @@ function RGPage() {
         });
         if (error) {
           if (/delete_boletim_rg|function.*does not exist|schema cache/i.test(error.message ?? "")) {
-            throw new Error("Exclusão transacional ainda não aplicada no banco (migration 0026). Aplique pelo chat do Lovable antes de excluir boletins.");
+            throw new Error("Exclusão transacional ainda não aplicada no banco (migration 0027). Aplique pelo chat do Lovable antes de excluir boletins.");
           }
           throw error;
         }
