@@ -97,3 +97,29 @@ export function countFoundFoci(deposits: FocusDepositLike[] | null | undefined):
 export function countPendingFoci(deposits: FocusDepositLike[] | null | undefined): number {
   return countFoundFoci(deposits);
 }
+
+/**
+ * Resumo de focos de um conjunto de visitas separando confirmados (só
+ * positivo de laboratório, Σ quantity dos depósitos positivos) de
+ * em análise (foco encontrado aguardando resultado, Σ quantity dos
+ * depósitos com focus_found; coleta sem depósito identificado conta 1
+ * unidade para não sumir da tela). Negativo/inconclusivo não entra em
+ * nenhum dos dois. Usado pelo dashboard do agente para não contar
+ * `has_focus` por visita.
+ */
+export function summarizeFocusVisits(
+  visits: FocusClassifiableVisit[] | null | undefined,
+): { confirmed: number; pending: number } {
+  let confirmed = 0;
+  let pending = 0;
+  for (const visit of visits ?? []) {
+    const deposits = Array.isArray(visit?.visit_deposits) ? visit.visit_deposits : [];
+    const state = classifyFocusVisit(visit);
+    if (state === "positive") confirmed += countConfirmedFoci(deposits);
+    else if (state === "pending") {
+      const units = countPendingFoci(deposits);
+      pending += units > 0 ? units : 1;
+    }
+  }
+  return { confirmed, pending };
+}

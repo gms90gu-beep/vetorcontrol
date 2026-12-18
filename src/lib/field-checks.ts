@@ -5,14 +5,32 @@ export function linkedOptions<T extends { agent_id: string; block_id?: string | 
 ) {
   return rows.filter((r) => !!block && r.agent_id === user && r.block_id === block);
 }
-export function otherJourney(rows: any[], user: string, date: string, block: string) {
-  return rows.find(
-    (r) =>
-      r.user_id === user &&
-      r.session_date === date &&
-      r.status === "in_progress" &&
-      r.block_id !== block,
-  );
+export const OPEN_JOURNEY_STATUSES = ["in_progress", "paused"] as const;
+
+export function isOpenJourney(row: any): boolean {
+  return OPEN_JOURNEY_STATUSES.includes(row?.status);
+}
+
+/**
+ * Trava de jornada única no cliente (regra de domínio: uma jornada aberta
+ * por vez). Qualquer sessão aberta do agente — `in_progress` OU `paused`,
+ * em qualquer Data da Produção/quarteirão — bloqueia abrir outra. A única
+ * exceção é a própria sessão que está sendo retomada (`sessionId`) ou,
+ * quando o chamador ainda não conhece o id, a sessão do mesmo
+ * quarteirão+data que o fluxo de retomada já resolveu.
+ */
+export function otherJourney(
+  rows: any[],
+  user: string,
+  date: string,
+  block: string,
+  sessionId?: string | null,
+) {
+  return rows.find((r) => {
+    if (r.user_id !== user || !isOpenJourney(r)) return false;
+    if (sessionId) return r.id !== sessionId;
+    return !(r.session_date === date && r.block_id === block);
+  });
 }
 export function syncAdvice(detail = "") {
   if (/jornada já ativa/i.test(detail))

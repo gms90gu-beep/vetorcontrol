@@ -25,7 +25,9 @@ import { InstallPromoCard } from "@/components/InstallPromoCard";
 import { RunningAsAppBadge } from "@/components/InstallAppButton";
 import { MyWeeklyConsolidation } from "@/components/agent/MyWeeklyConsolidation";
 import { BulletinPreview } from "@/components/agent/BulletinPreview";
-import { getOperationalDate, operationalDateBoundsUtcIso } from "@/lib/operational-date";
+import { getOperationalDate, operationalDateBoundsUtcIso, toOperationalDate } from "@/lib/operational-date";
+import { summarizeFocusVisits } from "@/lib/confirmed-focus";
+import { listLocal } from "@/lib/offline/repos";
 import { listBlockProgress } from "@/lib/offline/repos/blockProgress";
 
 const DAILY_GOAL = 30;
@@ -36,10 +38,36 @@ type Visit = {
   id: string;
   status: string | null;
   has_focus: boolean | null;
+  sample_collected?: boolean | null;
+  focus_analysis_status?: string | null;
+  cycle_id?: string | null;
   visit_date: string;
   treated_deposits: number | null;
   treatment_amount: number | null;
+  visit_deposits?: any[];
 };
+
+type FocusStats = { todayConfirmed: number; todayPending: number; weekConfirmed: number; weekPending: number; cycleConfirmed: number; cyclePending: number };
+const EMPTY_FOCUS: FocusStats = { todayConfirmed: 0, todayPending: 0, weekConfirmed: 0, weekPending: 0, cycleConfirmed: 0, cyclePending: 0 };
+
+function focusStatsOf(today: Visit[], week: Visit[], cycle: Visit[]): FocusStats {
+  const t = summarizeFocusVisits(today);
+  const w = summarizeFocusVisits(week);
+  const c = summarizeFocusVisits(cycle);
+  return {
+    todayConfirmed: t.confirmed, todayPending: t.pending,
+    weekConfirmed: w.confirmed, weekPending: w.pending,
+    cycleConfirmed: c.confirmed, cyclePending: c.pending,
+  };
+}
+
+function treatedUnits(visits: Visit[]): number {
+  return visits.reduce(
+    (sum, v) => sum + (v.visit_deposits ?? []).reduce(
+      (s: number, d: any) => s + (d?.is_treated ? Math.max(0, Number(d.quantity) || 0) : 0), 0),
+    0,
+  );
+}
 
 function initialsFrom(name?: string | null, email?: string | null) {
   const base = (name && name.trim()) || (email ? email.split("@")[0] : "") || "";
@@ -49,18 +77,6 @@ function initialsFrom(name?: string | null, email?: string | null) {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-function startOfWeek(d = new Date()) {
-  const date = new Date(d);
-  const day = date.getDay();
-  const diff = date.getDate() - day;
-  date.setDate(diff);
-  date.setHours(0, 0, 0, 0);
-  return date;
-}
-
-function startOfMonth(d = new Date()) {
-  return new Date(d.getFullYear(), d.getMonth(), 1);
-}
 
 export function AgentDashboard() {
   const { user, signOut } = useAuth();
@@ -75,7 +91,7 @@ export function AgentDashboard() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cycleInfo, setCycleInfo] = useState<{ number: number; year: number } | null>(null);
   const [todayDeposits, setTodayDeposits] = useState({ tratados: 0, focos: 0 });
-  const [weekFocos, setWeekFocos] = useState(0);
+  const [focusStats, setFocusStats] = useState<FocusStats>(EMPTY_FOCUS);
   const [blockStats, setBlockStats] = useState({ atual: "—", concluidos: 0, concluidosSemana: 0, pendentes: 0 });
   const [hasActiveSession, setHasActiveSession] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
@@ -92,6 +108,58 @@ export function AgentDashboard() {
     (async () => {
       try {
       setLoadError(null);
+      // FONTE PRIMÁRIA: Dexie. O dashboard mostra primeiro o que está
+      // salvo no aparelho (offline-first) e depois reconcilia com o
+      // Supabase abaixo; se a rede falhar, os números locais permanecem
+      // na tela junto do aviso de erro — nunca zeros silenciosos.
+      try {
+        const todayLocal = getOperationalDate();
+        const [localVisits, localDeposits, localPendencies, localSessions] = await Promise.all([
+          listLocal<any>("visits", (v) => v.agent_id === user.id),
+          listLocal<any>("visit_deposits"),
+          listLocal<any>("property_pendencies", (p) => p.agent_id === user.id && !p.resolved_at),
+          listLocal<any>("field_work_sessions", (s) => s.user_id === user.id && ["in_progress", "paused"].includes(s.status)),
+        ]);
+        if (!cancelled && localVisits.length > 0) {
+          const depsByVisit = new Map<string, any[]>();
+          for (const d of localDeposits) {
+            const arr = depsByVisit.get(d.visit_id) ?? [];
+            arr.push(d);
+            depsByVisit.set(d.visit_id, arr);
+          }
+          const withDeps: Visit[] = localVisits.map((v: any) => ({ ...v, visit_deposits: depsByVisit.get(v.id) ?? [] }));
+          const noon = new Date(`${todayLocal}T12:00:00-03:00`);
+          const weekStartLocal = new Date(noon);
+          weekStartLocal.setDate(weekStartLocal.getDate() - noon.getDay());
+          const weekStartStr = weekStartLocal.toISOString().slice(0, 10);
+          const weekEndDate = new Date(weekStartLocal);
+          weekEndDate.setDate(weekEndDate.getDate() + 6);
+          const weekEndStr = weekEndDate.toISOString().slice(0, 10);
+          const monthPrefix = todayLocal.slice(0, 7);
+          const dayOf = (v: Visit) => toOperationalDate(v.visit_date) ?? "";
+          const localToday = withDeps.filter((v) => dayOf(v) === todayLocal);
+          const localWeek = withDeps.filter((v) => dayOf(v) >= weekStartStr && dayOf(v) <= weekEndStr);
+          const localMonth = withDeps.filter((v) => dayOf(v).startsWith(monthPrefix));
+          // Ciclo local: o da sessão aberta, senão o ciclo mais recente das visitas.
+          const localCycleId = localSessions[0]?.cycle_id
+            ?? [...withDeps].sort((a, b) => String(b.visit_date).localeCompare(String(a.visit_date))).find((v) => v.cycle_id)?.cycle_id
+            ?? null;
+          const localCycle = localCycleId ? withDeps.filter((v) => v.cycle_id === localCycleId) : [];
+          setTodayVisits(localToday);
+          setWeekVisits(localWeek);
+          setMonthVisits(localMonth);
+          setCycleVisits(localCycle);
+          setFocusStats(focusStatsOf(localToday, localWeek, localCycle));
+          setTodayDeposits({ tratados: treatedUnits(localToday), focos: summarizeFocusVisits(localToday).confirmed });
+          setPendingCount(localPendencies.length);
+          setHasActiveSession(localSessions.length > 0);
+          if (localSessions[0]?.block_number) {
+            setBlockStats((prev) => ({ ...prev, atual: String(localSessions[0].block_number) }));
+          }
+        }
+      } catch (localErr) {
+        console.warn("[Dashboard] leitura do Dexie falhou; seguindo para o servidor", localErr);
+      }
       const { data: p, error: pErr } = await supabase
         .from("profiles")
         .select("full_name, registration_number, city")
@@ -123,8 +191,14 @@ export function AgentDashboard() {
       // pelo Postgres no fuso da sessão do banco (não o de São Paulo),
       // deslocando o corte de "hoje" em ~3 horas e contando visitas da
       // noite anterior como se fossem de hoje (ou o contrário).
-      const { startIso: todayStartUtcIso } = operationalDateBoundsUtcIso(todayIso);
-      const monthStart = startOfMonth().toISOString();
+      const { startIso: todayStartUtcIso, endIso: todayEndUtcIso } = operationalDateBoundsUtcIso(todayIso);
+      // Bounds início+FIM de cada período (fuso operacional): sem o fim,
+      // visita de amanhã (lançamento +1) entrava em "hoje"/semana/mês.
+      const monthStartIso = `${todayIso.slice(0, 7)}-01`;
+      const monthEndDate = new Date(Date.UTC(Number(todayIso.slice(0, 4)), Number(todayIso.slice(5, 7)), 0));
+      const monthEndIso = monthEndDate.toISOString().slice(0, 10);
+      const monthStart = operationalDateBoundsUtcIso(monthStartIso).startIso;
+      const monthEnd = operationalDateBoundsUtcIso(monthEndIso).endIso;
 
       // Ciclo ativo: prioriza a sessão do agente, senão usa cycles.in_progress.
       const activeCycle = await getActiveCycleForUser(user.id);
@@ -140,50 +214,67 @@ export function AgentDashboard() {
       const weekStartDate = new Date(todayNoon);
       weekStartDate.setDate(weekStartDate.getDate() - todayNoon.getDay());
       const weekStartIso = weekStartDate.toISOString().slice(0, 10);
+      const weekEndDate = new Date(weekStartDate);
+      weekEndDate.setDate(weekEndDate.getDate() + 6);
       const weekStart = operationalDateBoundsUtcIso(weekStartIso).startIso;
+      const weekEnd = operationalDateBoundsUtcIso(weekEndDate.toISOString().slice(0, 10)).endIso;
 
-      const visitColumns = "id, status, has_focus, visit_date, treated_deposits, treatment_amount";
+      const visitColumns = "id, status, has_focus, sample_collected, focus_analysis_status, cycle_id, visit_date, treated_deposits, treatment_amount";
+      // Contador exact: se o teto da API truncar a lista, o erro aparece
+      // na tela em vez de o agente ver um número menor como se fosse real.
+      const assertNotTruncated = (label: string, rows: any[] | null, count: number | null) => {
+        if (count != null && rows && count > rows.length) {
+          throw new Error(`${label}: ${count} registros, mas só ${rows.length} carregados (limite da consulta)`);
+        }
+      };
 
       let qToday = supabase
         .from("visits")
-        .select(`${visitColumns}, property_id`)
+        .select(`${visitColumns}, property_id`, { count: "exact" })
         .eq("agent_id", user.id)
         .gte("visit_date", todayStartUtcIso)
+        .lte("visit_date", todayEndUtcIso)
         .order("visit_date", { ascending: false });
       if (activeCycleId) qToday = qToday.eq("cycle_id", activeCycleId);
-      const { data: vToday, error: eToday } = await qToday;
+      const { data: vToday, error: eToday, count: cToday } = await qToday;
       if (eToday) throw new Error(`produção de hoje: ${eToday.message}`);
+      assertNotTruncated("produção de hoje", vToday, cToday);
 
       let qWeek = supabase
         .from("visits")
-        .select(visitColumns)
+        .select(visitColumns, { count: "exact" })
         .eq("agent_id", user.id)
         .gte("visit_date", weekStart)
+        .lte("visit_date", weekEnd)
         .order("visit_date", { ascending: false });
       if (activeCycleId) qWeek = qWeek.eq("cycle_id", activeCycleId);
-      const { data: vWeek, error: eWeek } = await qWeek;
+      const { data: vWeek, error: eWeek, count: cWeek } = await qWeek;
       if (eWeek) throw new Error(`produção da semana: ${eWeek.message}`);
+      assertNotTruncated("produção da semana", vWeek, cWeek);
 
       let qMonth = supabase
         .from("visits")
-        .select(visitColumns)
+        .select(visitColumns, { count: "exact" })
         .eq("agent_id", user.id)
         .gte("visit_date", monthStart)
+        .lte("visit_date", monthEnd)
         .order("visit_date", { ascending: false });
       if (activeCycleId) qMonth = qMonth.eq("cycle_id", activeCycleId);
-      const { data: vMonth, error: eMonth } = await qMonth;
+      const { data: vMonth, error: eMonth, count: cMonth } = await qMonth;
       if (eMonth) throw new Error(`produção do mês: ${eMonth.message}`);
+      assertNotTruncated("produção do mês", vMonth, cMonth);
 
       // Produção acumulada do CICLO inteiro (todas as jornadas do agente neste ciclo)
       let vCycle: any[] | null = null;
       if (activeCycleId) {
-        const { data, error: eCycle } = await supabase
+        const { data, error: eCycle, count: cCycle } = await supabase
           .from("visits")
-          .select(visitColumns)
+          .select(visitColumns, { count: "exact" })
           .eq("agent_id", user.id)
           .eq("cycle_id", activeCycleId)
           .order("visit_date", { ascending: false });
         if (eCycle) throw new Error(`produção do ciclo: ${eCycle.message}`);
+        assertNotTruncated("produção do ciclo", data, cCycle);
         vCycle = data ?? [];
         console.log(`[CICLO] Consulta visits (ciclo) retornou ${vCycle.length} registros`);
       }
@@ -220,22 +311,42 @@ export function AgentDashboard() {
         todayStartUtcIso,
       });
 
-      // Depósitos de hoje
-      const todayIds = (vToday || []).map((v) => v.id);
-      if (todayIds.length > 0) {
-        const { data: deps } = await supabase
+      // Depósitos dos períodos — foco pela regra canônica
+      // (confirmed-focus.ts): confirmado só com positivo de laboratório,
+      // 1 foco = 1 unidade de depósito (Σ quantity); em análise separado.
+      // Antes contava visita com has_focus e linhas is_positive.
+      const periodVisits: Record<string, any[]> = {
+        today: (vToday as any[]) || [],
+        week: (vWeek as any[]) || [],
+        cycle: vCycle || [],
+      };
+      const allVisitIds = Array.from(new Set(Object.values(periodVisits).flat().map((v) => v.id)));
+      const depsByVisit = new Map<string, any[]>();
+      for (let i = 0; i < allVisitIds.length; i += 200) {
+        const chunk = allVisitIds.slice(i, i + 200);
+        const { data: deps, error: eDeps } = await supabase
           .from("visit_deposits")
-          .select("is_treated, is_positive")
-          .in("visit_id", todayIds);
-        if (!cancelled && deps) {
-          setTodayDeposits({
-            tratados: deps.filter((d) => d.is_treated).length,
-            focos: deps.filter((d) => d.is_positive).length,
-          });
+          .select("visit_id, quantity, is_treated, is_positive, focus_found")
+          .in("visit_id", chunk);
+        if (eDeps) throw new Error(`depósitos: ${eDeps.message}`);
+        for (const d of deps ?? []) {
+          const arr = depsByVisit.get((d as any).visit_id) ?? [];
+          arr.push(d);
+          depsByVisit.set((d as any).visit_id, arr);
         }
       }
-
-      setWeekFocos((vWeek || []).filter((v) => v.has_focus).length);
+      const attach = (rows: any[]): Visit[] => rows.map((v) => ({ ...v, visit_deposits: depsByVisit.get(v.id) ?? [] }));
+      if (!cancelled) {
+        const todayWithDeps = attach(periodVisits.today);
+        setTodayVisits(todayWithDeps);
+        setWeekVisits(attach(periodVisits.week));
+        setCycleVisits(attach(periodVisits.cycle));
+        setFocusStats(focusStatsOf(todayWithDeps, attach(periodVisits.week), attach(periodVisits.cycle)));
+        setTodayDeposits({
+          tratados: treatedUnits(todayWithDeps),
+          focos: summarizeFocusVisits(todayWithDeps).confirmed,
+        });
+      }
 
       // Pendências ativas do agente
       try {
@@ -257,8 +368,11 @@ export function AgentDashboard() {
           count: count ?? 0,
         });
         if (!cancelled) setPendingCount(count || 0);
-      } catch (e) {
+      } catch (e: any) {
+        // Erro visível: antes virava zero silencioso e o botão vermelho
+        // de pendências sumia. Mantém o contador do Dexie e avisa.
         console.warn("[Dashboard] pendências:", e);
+        if (!cancelled) setLoadError(`pendências: ${e?.message || e}`);
       }
 
 
@@ -273,11 +387,12 @@ export function AgentDashboard() {
         .from("field_work_sessions")
         .select("id, block_number, status, cycle_id")
         .eq("user_id", user.id)
-        .eq("status", "in_progress")
+        .in("status", ["in_progress", "paused"])
         .order("created_at", { ascending: false })
         .limit(1);
       if (activeCycleId) qActive = qActive.eq("cycle_id", activeCycleId);
-      const { data: active } = await qActive.maybeSingle();
+      const { data: active, error: eActive } = await qActive.maybeSingle();
+      if (eActive) throw new Error(`jornada aberta: ${eActive.message}`);
 
       // BLOCK_PROGRESS_SOURCE_OF_TRUTH — nunca contar blocos via field_work_sessions.
       const allProgress = await listBlockProgress(user.id);
@@ -350,7 +465,7 @@ export function AgentDashboard() {
   const trabalhados = todayVisits.length;
   const fechados = todayVisits.filter((v) => v.status === "closed").length;
   const recusas = todayVisits.filter((v) => v.status === "refused").length;
-  const focos = todayVisits.filter((v) => v.has_focus).length;
+  const focos = focusStats.todayConfirmed;
   const larvicidasMl = Math.round(todayVisits.reduce((s, v) => s + Number(v.treatment_amount || 0), 0));
 
   const semVisitados = weekVisits.length;
@@ -480,7 +595,8 @@ export function AgentDashboard() {
             <MetricBox icon={Home} label="Trabalhados (hoje)" value={trabalhados} color="#185fa5" />
             <MetricBox icon={CheckCircle2} label="Fechados (hoje)" value={fechados} color="#3b6d11" />
             <MetricBox icon={XCircle} label="Recusas (hoje)" value={recusas} color="#a32d2d" />
-            <MetricBox icon={Bug} label="Focos (hoje)" value={focos} color="#dc2626" />
+            <MetricBox icon={Bug} label="Focos confirmados (hoje)" value={focos} color="#dc2626" />
+            <MetricBox icon={Bug} label="Focos em análise (hoje)" value={focusStats.todayPending} color="#d97706" />
             <MetricBox icon={CheckCircle2} label="Dep. Trat. (hoje)" value={todayDeposits.tratados} color="#0d7a5f" />
             <MetricBox icon={Droplets} label="Larvicida mL (hoje)" value={larvicidasMl} color="#854f0b" />
           </div>
@@ -503,7 +619,8 @@ export function AgentDashboard() {
             <MetricBox icon={Home} label="Trabalhados (ciclo)" value={cycleVisits.length} color="#185fa5" />
             <MetricBox icon={CheckCircle2} label="Fechados (ciclo)" value={cycleVisits.filter(v => v.status === "closed").length} color="#3b6d11" />
             <MetricBox icon={XCircle} label="Recusas (ciclo)" value={cycleVisits.filter(v => v.status === "refused").length} color="#a32d2d" />
-            <MetricBox icon={Bug} label="Focos (ciclo)" value={cycleVisits.filter(v => v.has_focus).length} color="#dc2626" />
+            <MetricBox icon={Bug} label="Focos confirmados (ciclo)" value={focusStats.cycleConfirmed} color="#dc2626" />
+            <MetricBox icon={Bug} label="Focos em análise (ciclo)" value={focusStats.cyclePending} color="#d97706" />
             <MetricBox icon={Droplets} label="Larvicida mL (ciclo)" value={Math.round(cycleVisits.reduce((s, v) => s + Number(v.treatment_amount || 0), 0))} color="#854f0b" />
             <MetricBox icon={MapPin} label="Quart. concl. (ciclo)" value={blockStats.concluidos} color="#0d7a5f" />
           </div>
@@ -532,7 +649,8 @@ export function AgentDashboard() {
           </div>
           <div className="grid grid-cols-2 gap-2">
             <MetricBox icon={Home} label="Visitados (semana)" value={semVisitados} color="#185fa5" />
-            <MetricBox icon={Bug} label="Focos (semana)" value={weekFocos} color="#dc2626" />
+            <MetricBox icon={Bug} label="Focos confirmados (semana)" value={focusStats.weekConfirmed} color="#dc2626" />
+            <MetricBox icon={Bug} label="Focos em análise (semana)" value={focusStats.weekPending} color="#d97706" />
             <MetricBox icon={XCircle} label="Recusas (semana)" value={semRecusas} color="#a32d2d" />
             <MetricBox icon={MapPin} label="Quart. concl. (semana)" value={blockStats.concluidosSemana} color="#3b6d11" />
           </div>

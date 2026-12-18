@@ -148,6 +148,7 @@ function PropertyVisitPage() {
   const [routineData, setRoutineData] = useState({ ...DEFAULT_ROUTINE });
   const [surveyData, setSurveyData] = useState({ ...DEFAULT_SURVEY });
   const [pendingData, setPendingData] = useState({ ...DEFAULT_PENDING });
+  const [wasRecovered, setWasRecovered] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -608,6 +609,7 @@ function PropertyVisitPage() {
               isRecovered: existingVisit.is_recovered || false,
               notes: existingVisit.notes || ""
             });
+            setWasRecovered(!!existingVisit.is_recovered);
 
             // Load deposits (offline-first)
             const existingDeposits = await listRemoteOrCache<any>({
@@ -719,6 +721,32 @@ function PropertyVisitPage() {
   };
 
 
+  const hasCollection = () =>
+    surveyData.hasFocus || surveyData.sampleCollected ||
+    deposits.some((d) => d.selected && (d.focusFound || d.positive));
+  const selectedDepositPayloads = () =>
+    deposits.filter((d) => d.selected).map((d) => ({
+      visit_id: "",
+      type_code: d.type,
+      description: d.description,
+      quantity: d.quantity,
+      is_positive: d.positive,
+      focus_found: !!d.focusFound,
+      is_treated: d.treated,
+      is_eliminated: d.eliminated,
+    }));
+  // Confirmar antes de apagar a coleta: salvar fora de
+  // "visitado + L. Índice" com foco/depósitos marcados destruía a
+  // coleta em silêncio. Retorna true se pode prosseguir (sem coleta,
+  // ou agente confirmou apagar).
+  const confirmEraseCollectionIfNeeded = (nextStatus: string, nextActivity: string): boolean => {
+    if (!hasCollection()) return true;
+    if (nextStatus === "visited" && nextActivity === "survey") return true;
+    return window.confirm(
+      "⚠️ Este imóvel tem foco/depósitos coletados no L. Índice.\n\nSalvar fora de \"visitado + L. Índice\" apaga a coleta (foco e depósitos).\n\nDeseja apagar a coleta e salvar assim mesmo?",
+    );
+  };
+
   const handleStatusChange = async (newStatus: string) => {
 
     if (!activeSession || isUpdatingStatus || !propertyId) {
@@ -726,6 +754,13 @@ function PropertyVisitPage() {
       return;
     }
 
+
+    // Mesmo caminho do salvamento principal: confirmar antes de apagar
+    // a coleta (antes o toque no status preservava e o Salvar apagava).
+    const eraseConfirmed = hasCollection() && newStatus !== "visited"
+      ? confirmEraseCollectionIfNeeded(newStatus, activity)
+      : false;
+    if (hasCollection() && newStatus !== "visited" && !eraseConfirmed) return;
 
     const previousStatus = status;
     setStatus(newStatus);
@@ -743,6 +778,7 @@ function PropertyVisitPage() {
 
       const operationalVisitDate = getOperationalVisitDate(activeSession.session_date, "visits.insert");
 
+      const preserveCollection = hasCollection() && !eraseConfirmed;
       const visitPayload = {
         property_id: propertyId as string,
         agent_id: user.id,
@@ -753,6 +789,15 @@ function PropertyVisitPage() {
         status: newStatus as any,
         activity_type: (activityMap[activity] || "routine") as any,
         visit_date: operationalVisitDate,
+        ...(preserveCollection
+          ? {
+              has_focus: surveyData.hasFocus || deposits.some((d) => d.selected && (d.focusFound || d.positive)),
+              sample_collected: surveyData.hasFocus || surveyData.sampleCollected,
+              tubitos_coletados: surveyData.tubitosColetados,
+            }
+          : eraseConfirmed
+            ? { has_focus: false, sample_collected: false, tubitos_coletados: 0 }
+            : {}),
       };
 
       assertProductionDate(activeSession.session_date, operationalVisitDate, "visits.insert");
@@ -767,13 +812,16 @@ function PropertyVisitPage() {
         visit_type: visitPayload.activity_type,
         agent_id: visitPayload.agent_id,
       });
-      if (currentVisitId) {
-        console.log("[VISIT_SAVE_CALL]", { existingId: currentVisitId, visitPayload, deposits: [] });
-        await updateOffline("visits", currentVisitId, visitPayload);
-      } else {
-        console.log("[VISIT_SAVE_CALL]", { existingId: null, visitPayload, deposits: [] });
-        const id = await saveVisitOffline(null, visitPayload as any, []);
-        setCurrentVisitId(id);
+      // Caminho único de salvamento (o mesmo do botão Salvar).
+      const depositsToSave = preserveCollection ? selectedDepositPayloads() : [];
+      console.log("[VISIT_SAVE_CALL]", { existingId: currentVisitId, visitPayload, deposits: depositsToSave });
+      const id = await saveVisitOffline(currentVisitId, visitPayload as any, depositsToSave as any, {
+        allowClearDeposits: eraseConfirmed,
+      });
+      setCurrentVisitId(id);
+      if (eraseConfirmed) {
+        setSurveyData({ ...DEFAULT_SURVEY });
+        setDeposits((prev) => prev.map((d) => ({ ...d, selected: false, focusFound: false, positive: false })));
       }
 
       toast.success("Status atualizado", {
@@ -820,6 +868,11 @@ function PropertyVisitPage() {
       }
     }
 
+    const eraseConfirmed = hasCollection() && !(status === "visited" && activity === "survey")
+      ? confirmEraseCollectionIfNeeded(status, activity)
+      : false;
+    if (hasCollection() && !(status === "visited" && activity === "survey") && !eraseConfirmed) return;
+
     setIsSaving(true);
     try {
       const { data: { user } } = await safeGetUser();
@@ -857,21 +910,12 @@ function PropertyVisitPage() {
         elimination_done: (status === 'visited' && activity === 'routine') ? routineData.elimination : false,
         elimination_amount: (status === 'visited' && activity === 'routine') ? routineData.eliminationAmount : 0,
         guidance_given: (status === 'visited' && activity === 'routine'),
-        is_recovered: (status === 'visited' && activity === 'pending') ? pendingData.isRecovered : false,
+        is_recovered: status === 'visited' && (activity === 'pending' ? pendingData.isRecovered : wasRecovered),
         notes: activity === 'routine' ? routineData.notes : activity === 'pending' ? pendingData.notes : ""
       };
 
       const selectedDeposits = (status === 'visited' && activity === 'survey')
-        ? deposits.filter(d => d.selected).map(d => ({
-            visit_id: "",
-            type_code: d.type,
-            description: d.description,
-            quantity: d.quantity,
-            is_positive: d.positive,
-            focus_found: !!d.focusFound,
-            is_treated: d.treated,
-            is_eliminated: d.eliminated,
-          }))
+        ? selectedDepositPayloads()
         : [];
 
       console.log("[VISIT_SAVE_START]", {
@@ -884,7 +928,13 @@ function PropertyVisitPage() {
         agent_id: visitPayload.agent_id,
       });
       console.log("[VISIT_SAVE_CALL]", { existingId: currentVisitId, visitPayload, deposits: selectedDeposits });
-      const visitId = await saveVisitOffline(currentVisitId, visitPayload as any, selectedDeposits as any);
+      const visitId = await saveVisitOffline(currentVisitId, visitPayload as any, selectedDeposits as any, {
+        allowClearDeposits: eraseConfirmed,
+      });
+      if (eraseConfirmed) {
+        setSurveyData({ ...DEFAULT_SURVEY });
+        setDeposits((prev) => prev.map((d) => ({ ...d, selected: false, focusFound: false, positive: false })));
+      }
       setCurrentVisitId(visitId);
 
       setJustSaved(true);

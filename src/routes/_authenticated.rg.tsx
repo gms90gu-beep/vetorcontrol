@@ -527,30 +527,41 @@ function RGPage() {
         relatedBlockError: relatedBlockBefore.error,
       });
 
-      const unlinkProperties = await supabase
-        .from("properties")
-        .update({ boletim_id: null })
-        .eq("boletim_id", boletimId)
-        .select("id, boletim_id, block_id, block_number");
-      console.log("[RG_DELETE_PROPERTIES_RESULT]", {
-        boletimId,
-        data: unlinkProperties.data,
-        error: unlinkProperties.error,
-        action: "UPDATE properties SET boletim_id = null (preserva imóveis; não executa DELETE em properties)",
-      });
-      if (unlinkProperties.error) throw unlinkProperties.error;
+      // Exclusão transacional via RPC (migration 0027): desvincular
+      // imóveis + excluir o boletim numa transação só, conferindo as
+      // linhas afetadas. Sem a migration aplicada, o erro é explícito —
+      // nunca volta ao caminho antigo que deixava imóveis órfãos.
+      const callDeleteRpc = async (confirmProduction: boolean) => {
+        const { data, error } = await supabase.rpc("delete_boletim_rg" as any, {
+          p_boletim_id: boletimId,
+          p_confirm_production: confirmProduction,
+        });
+        if (error) {
+          if (/delete_boletim_rg|function.*does not exist|schema cache/i.test(error.message ?? "")) {
+            throw new Error("Exclusão transacional ainda não aplicada no banco (migration 0027). Aplique pelo chat do Lovable antes de excluir boletins.");
+          }
+          throw error;
+        }
+        return data as any;
+      };
 
-      const { data, error } = await supabase
-        .from("boletins_rg")
-        .delete()
-        .eq("id", boletimId)
-        .select("id, block_number, locality, agent_id, block_id");
-      console.log("[RG_DELETE_RESULT]", {
-        boletimId,
-        data,
-        error,
-      });
-      if (error) throw error;
+      let result = await callDeleteRpc(false);
+      console.log("[RG_DELETE_RESULT]", { boletimId, result });
+      if (result?.needs_confirmation) {
+        const productionVisits = Number(result.production_visits ?? 0);
+        const confirmed = window.confirm(
+          `⚠️ Este boletim tem produção vinculada: ${productionVisits} visita(s) registrada(s) nos imóveis dele.\n\nExcluir o boletim desvincula os imóveis (eles somem do Trabalho de Campo até serem vinculados a outro boletim). As visitas já registradas são mantidas.\n\nDeseja excluir mesmo assim?`,
+        );
+        if (!confirmed) {
+          toast.info("Exclusão cancelada — boletim e imóveis mantidos.", { id: t });
+          return;
+        }
+        result = await callDeleteRpc(true);
+        console.log("[RG_DELETE_RESULT_CONFIRMED]", { boletimId, result });
+      }
+      if (result?.deleted !== true) {
+        throw new Error("O servidor não confirmou a exclusão do boletim. Nada foi desvinculado.");
+      }
 
       const verifyBoletim = await supabase
         .from("boletins_rg")
@@ -571,6 +582,21 @@ function RGPage() {
       });
 
       await offlineDb.boletins_rg.delete(boletimId);
+      // Espelha o desvinculo no Dexie para o imóvel não continuar
+      // apontando para um boletim excluído offline.
+      try {
+        const cachedProps = await offlineDb.properties.toArray();
+        for (const row of cachedProps) {
+          if ((row.data as any)?.boletim_id === boletimId) {
+            await offlineDb.properties.put({
+              ...row,
+              data: { ...row.data, boletim_id: null },
+            });
+          }
+        }
+      } catch (cacheErr) {
+        console.warn("[RG_DELETE_CACHE_UNLINK_ERR]", cacheErr);
+      }
       const cacheAfter = await offlineDb.boletins_rg.get(boletimId);
       console.log("[RG_OFFLINE_CACHE_AFTER_DELETE]", {
         boletimId,
