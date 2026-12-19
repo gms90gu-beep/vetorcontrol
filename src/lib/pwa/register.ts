@@ -171,7 +171,9 @@ export async function registerPwa(): Promise<void> {
           // A rota de trabalho também precisa estar no cache para o app abrir
           // após um reload sem rede. O conteúdo operacional continua vindo do
           // IndexedDB; aqui aquecemos apenas o shell/HTML das rotas críticas.
-          const criticalRoutes = ["/dashboard", "/field-work", "/sync-status"];
+          // Rotas de campo incluídas: /rg, /pending e o shell de /property
+          // precisam abrir offline mesmo sem visita prévia online.
+          const criticalRoutes = ["/dashboard", "/field-work", "/sync-status", "/rg", "/pending", "/property"];
           void Promise.all(
             criticalRoutes.map((url) =>
               fetch(url, { cache: "reload" })

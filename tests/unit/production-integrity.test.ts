@@ -43,6 +43,7 @@ describe("production-integrity", () => {
     expect(r.score).toBe(100);
     expect(r.divergences).toHaveLength(0);
     expect(r.ok).toBe(true);
+    expect(r.verified).toBe(true);
   });
 
   it("reports divergences when snapshot differs", async () => {

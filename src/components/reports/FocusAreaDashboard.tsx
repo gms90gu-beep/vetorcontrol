@@ -190,7 +190,7 @@ export function FocusAreaDashboard({ onBack }: { onBack: () => void }) {
               value={formatNumber(statistics?.totals.pendingFocusProperties || 0)}
               icon={FlaskConical}
               tone="amber"
-              detail="Aguardando resultado do laboratório"
+              detail={`Imóveis aguardando o laboratório · ${formatNumber(statistics?.totals.pendingFocusEvents ?? 0)} unidade(s) de depósito`}
             />
             <MetricCard
               label="Áreas com foco"
@@ -204,7 +204,7 @@ export function FocusAreaDashboard({ onBack }: { onBack: () => void }) {
               value={`${statistics?.totals.positivityRate || 0}%`}
               icon={Percent}
               tone="violet"
-              detail="Imóveis positivos ÷ visitados"
+              detail="Imóveis positivos ÷ inspecionados"
             />
           </div>
 
@@ -364,8 +364,8 @@ export function FocusAreaDashboard({ onBack }: { onBack: () => void }) {
                       <th className="p-3">Área</th>
                       <th className="p-3 text-right">Focos positivos</th>
                       <th className="p-3 text-right">Imóveis positivos</th>
-                      <th className="p-3 text-right">Em análise</th>
-                      <th className="p-3 text-right">Imóveis visitados</th>
+                      <th className="p-3 text-right">Em análise (imóveis)</th>
+                      <th className="p-3 text-right">Imóveis inspecionados</th>
                       <th className="p-3 text-right">Taxa de foco</th>
                     </tr>
                   </thead>
@@ -392,6 +392,50 @@ export function FocusAreaDashboard({ onBack }: { onBack: () => void }) {
                 </table>
               ) : (
                 <EmptyChart text="Não há áreas com foco positivo no intervalo selecionado." />
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="rounded-3xl border-0 shadow-sm">
+            <CardHeader>
+              <CardTitle className="text-sm font-black uppercase tracking-wide text-slate-700">
+                Detalhamento por bairro
+              </CardTitle>
+              <p className="text-xs text-slate-500">
+                Inclui bairros só com foco em análise (aguardando o laboratório).
+                Taxa = imóveis positivos ÷ imóveis inspecionados (fechados e recusas fora do denominador).
+              </p>
+            </CardHeader>
+            <CardContent className="overflow-x-auto pt-0">
+              {statistics?.byNeighborhood.length ? (
+                <table className="w-full min-w-[720px] text-xs">
+                  <thead className="border-b bg-slate-50 text-left text-[10px] uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="p-3">Bairro</th>
+                      <th className="p-3">Área</th>
+                      <th className="p-3 text-right">Focos positivos (unidades)</th>
+                      <th className="p-3 text-right">Imóveis positivos</th>
+                      <th className="p-3 text-right">Em análise (imóveis)</th>
+                      <th className="p-3 text-right">Imóveis inspecionados</th>
+                      <th className="p-3 text-right">Taxa de foco</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {statistics.byNeighborhood.map((row) => (
+                      <tr key={`${row.areaId}::${row.neighborhood}`} className="border-b last:border-0">
+                        <td className="p-3 font-bold text-slate-800">{row.neighborhood}</td>
+                        <td className="p-3">{row.area}</td>
+                        <td className="p-3 text-right tabular-nums">{formatNumber(row.focusEvents)}</td>
+                        <td className="p-3 text-right tabular-nums font-bold text-rose-700">{formatNumber(row.focusProperties)}</td>
+                        <td className="p-3 text-right tabular-nums font-bold text-amber-700">{formatNumber(row.pendingFocusProperties)}</td>
+                        <td className="p-3 text-right tabular-nums">{formatNumber(row.visitedProperties)}</td>
+                        <td className="p-3 text-right tabular-nums">{row.positivityRate}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <EmptyChart text="Não há bairros com foco positivo ou em análise no intervalo selecionado." />
               )}
             </CardContent>
           </Card>

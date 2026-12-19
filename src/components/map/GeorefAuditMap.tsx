@@ -5,6 +5,7 @@ import {
   SharedMap,
   SharedMarkerLayer,
   MARKER_COLORS,
+  escapeHtml,
   type SharedMarkerPoint,
   type LegendEntry,
 } from "@/components/map/shared";
@@ -43,10 +44,10 @@ function popup(p: AuditProp): string {
   const gmaps = `https://www.google.com/maps/dir/?api=1&destination=${p.latitude},${p.longitude}`;
   return `
     <div style="font-family:system-ui;font-size:12px;min-width:200px;line-height:1.45">
-      <div style="font-weight:600">${p.street_name ?? "Imóvel"} ${p.number ?? ""}</div>
-      <div>Quarteirão: <b>${p.block_number ?? "—"}</b></div>
-      <div>Localidade: ${p.locality ?? "—"}</div>
-      <div>Agente: ${p.agent_name ?? "—"}</div>
+      <div style="font-weight:600">${escapeHtml(p.street_name ?? "Imóvel")} ${escapeHtml(p.number ?? "")}</div>
+      <div>Quarteirão: <b>${escapeHtml(p.block_number ?? "—")}</b></div>
+      <div>Localidade: ${escapeHtml(p.locality ?? "—")}</div>
+      <div>Agente: ${escapeHtml(p.agent_name ?? "—")}</div>
       <div style="margin-top:4px">
         <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color};margin-right:4px"></span>
         <b>${status}</b>${p.has_pendency ? " · pendência" : ""}
@@ -56,7 +57,7 @@ function popup(p: AuditProp): string {
         ${p.latitude?.toFixed(5)}, ${p.longitude?.toFixed(5)}
       </div>
       <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
-        <a href="/properties/${p.id}" style="border:1px solid #cbd5e1;border-radius:6px;padding:2px 6px;font-size:11px;text-decoration:none;color:inherit">Imóvel</a>
+        <a href="/property/${encodeURIComponent(p.id)}" style="border:1px solid #cbd5e1;border-radius:6px;padding:2px 6px;font-size:11px;text-decoration:none;color:inherit">Imóvel</a>
         <a href="${gmaps}" target="_blank" rel="noreferrer" style="border:1px solid #cbd5e1;border-radius:6px;padding:2px 6px;font-size:11px;text-decoration:none;color:inherit">Navegar</a>
       </div>
     </div>

@@ -10,6 +10,7 @@ import { WEEKLY_FIELDS } from "@/lib/weekly-bulletin";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { epiWeekToDateRange, getEpiWeek } from "@/lib/cycle-week";
+import { operationalDateBoundsUtcIso } from "@/lib/operational-date";
 
 export interface AgentProductionRow {
   agent_id: string;
@@ -419,13 +420,16 @@ export const getTeamWeeklyProduction = createServerFn({ method: "POST" })
     const visitRows: any[] = [];
     for (let i = 0; i < ids.length; i += 150) {
       const chunk = ids.slice(i, i + 150);
-      const { data: vs, error: vErr } = await supabase
+      // Bounds com fuso operacional: data pura no lte cortava o sábado
+      // inteiro (visit_date é timestamp; "2026-..-sábado" = meia-noite).
+      const vs = await readAllQueryPages<any>(supabase
         .from("visits")
-        .select("property_id, status, has_focus, focus_analysis_status, treatment_applied, visit_deposits(is_positive, quantity), properties!inner(neighborhood)")
+        .select("id, property_id, status, has_focus, sample_collected, focus_analysis_status, treatment_applied, visit_deposits(is_positive, quantity), properties!inner(neighborhood)")
         .in("agent_id", chunk)
-        .gte("visit_date", start)
-        .lte("visit_date", end);
-      if (vErr) throw new Error(vErr.message);
+        .gte("visit_date", operationalDateBoundsUtcIso(start).startIso)
+        .lte("visit_date", operationalDateBoundsUtcIso(end).endIso)
+        .order("visit_date", { ascending: true })
+        .order("id", { ascending: true }));
       visitRows.push(...((vs ?? []) as any[]));
     }
 

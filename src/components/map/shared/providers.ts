@@ -39,6 +39,8 @@ export function getProvider(id: string): TileProvider {
 export const MARKER_COLORS = {
   focus: "#dc2626",      // foco positivo (vermelho vibrante)
   focus_found: "#ea580c", // foco observado sem confirmação positiva (alerta)
+  focus_negative: "#0e7490", // analisado pelo laboratório: negativo
+  focus_inconclusive: "#a16207", // analisado pelo laboratório: inconclusivo
   unvisited: "#64748b",  // imóvel sem visita no período selecionado
   abandoned: "#f97316",  // visita abandonada no período selecionado
   pendency: "#f97316",   // pendência (laranja)
@@ -57,11 +59,23 @@ export const MARKER_COLORS = {
 
 export type MarkerStatus = keyof typeof MARKER_COLORS;
 
+/** Escapa texto de dado operacional antes de interpolar em HTML de popup/tooltip do Leaflet. */
+export function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export function classifyProperty(p: {
   /** Foco confirmado pelo laboratório — único caso que rende "Foco positivo". */
   has_confirmed_positive_focus?: boolean | null;
   /** Foco encontrado, ainda em análise (sem resultado do laboratório). */
   has_focus_found?: boolean | null;
+  /** Resultado do laboratório já lançado: negativo/inconclusivo não é "em análise". */
+  focus_analysis_status?: string | null;
   /**
    * @deprecated Coluna legada `properties.had_previous_focus`: sem nenhum
    * escritor no código e sem procedência conhecida — nunca significou
@@ -73,7 +87,9 @@ export function classifyProperty(p: {
   has_pendency?: boolean | null;
   type?: string | null;
 }): { status: MarkerStatus; color: string; label: string } {
-  if (p.has_confirmed_positive_focus) return { status: "focus", color: MARKER_COLORS.focus, label: "Foco positivo" };
+  if (p.has_confirmed_positive_focus || p.focus_analysis_status === "positive") return { status: "focus", color: MARKER_COLORS.focus, label: "Foco positivo" };
+  if (p.focus_analysis_status === "negative") return { status: "focus_negative", color: MARKER_COLORS.focus_negative, label: "Analisado — negativo" };
+  if (p.focus_analysis_status === "inconclusive") return { status: "focus_inconclusive", color: MARKER_COLORS.focus_inconclusive, label: "Analisado — inconclusivo" };
   if (p.has_focus_found || p.had_previous_focus) return { status: "focus_found", color: MARKER_COLORS.focus_found, label: "Foco em análise" };
   if (p.has_pendency) return { status: "pendency", color: MARKER_COLORS.pendency, label: "Pendência" };
   if ((p.type || "").toLowerCase() === "strategic_point")

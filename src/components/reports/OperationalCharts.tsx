@@ -76,7 +76,7 @@ export function OperationalCharts({
       </ChartCard>
 
       {/* 2. Produção Semanal (Bar) */}
-      <ChartCard title="Produção Semanal" subtitle="Imóveis trabalhados por semana">
+      <ChartCard title="Produção por agente" subtitle="Imóveis trabalhados · diárias encerradas">
         <div className="h-[250px] w-full">
           <ClientOnly fallback={<ChartPlaceholder />}>
             <ResponsiveContainer width="100%" height="100%">
@@ -93,8 +93,7 @@ export function OperationalCharts({
                   cursor={{fill: '#f8fafc'}}
                   contentStyle={{borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)'}}
                 />
-                <Bar dataKey="trabalhados" fill={STATUS_COLORS.visitados} radius={[6, 6, 0, 0]} />
-                <Bar dataKey="fechados" fill={STATUS_COLORS.fechados} radius={[6, 6, 0, 0]} />
+                <Bar dataKey="visits" name="Imóveis trabalhados" fill={STATUS_COLORS.visitados} radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </ClientOnly>
@@ -102,7 +101,7 @@ export function OperationalCharts({
       </ChartCard>
 
       {/* 3. Evolução Diária (Area Chart) */}
-      <ChartCard title="Evolução Diária" subtitle="Histórico de visitas nas últimas 2 semanas">
+      <ChartCard title="Evolução Diária" subtitle="Imóveis trabalhados por dia · diárias encerradas">
         <div className="h-[250px] w-full">
           <ClientOnly fallback={<ChartPlaceholder />}>
             <ResponsiveContainer width="100%" height="100%">
@@ -170,7 +169,7 @@ function ChartCard({ title, subtitle, children }: any) {
             <CardTitle className="text-sm font-black uppercase tracking-tighter text-slate-800">{title}</CardTitle>
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{subtitle}</p>
           </div>
-          <Badge variant="outline" className="border-slate-100 bg-slate-50 text-[8px] font-black uppercase tracking-widest text-slate-400">Tempo Real</Badge>
+          <Badge variant="outline" className="border-slate-100 bg-slate-50 text-[8px] font-black uppercase tracking-widest text-slate-400">Diárias encerradas</Badge>
         </div>
       </CardHeader>
       <CardContent>

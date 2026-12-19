@@ -47,3 +47,11 @@ describe("map point status", () => {
     expect(points.map(classifyMapPoint)).toEqual(["pendency", "focus"]);
   });
  });
+
+describe("analyzed focus states", () => {
+  it("negative/inconclusive do not stay in analysis", () => {
+    expect(classifyMapPoint({ has_observed_focus: true, sample_pending_count: 0, sample_negative_count: 1, last_visit_status: "visited" })).toBe("focus_negative");
+    expect(classifyMapPoint({ has_observed_focus: true, sample_pending_count: 0, sample_inconclusive_count: 1, last_visit_status: "visited" })).toBe("focus_inconclusive");
+    expect(classifyMapPoint({ has_observed_focus: true, sample_pending_count: 1, sample_negative_count: 1 })).toBe("focus_found");
+  });
+});
