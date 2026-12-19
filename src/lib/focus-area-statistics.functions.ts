@@ -165,11 +165,12 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
     for (let offset = 0; ; offset += PAGE_SIZE) {
       let query = db
         .from("visits")
-        .select("id, agent_id, property_id, cycle_id, visit_date, has_focus, focus_analysis_status, visit_deposits(is_positive, quantity, focus_found)")
+        .select("id, agent_id, property_id, cycle_id, visit_date, status, has_focus, sample_collected, focus_analysis_status, visit_deposits(is_positive, quantity, focus_found)")
         .in("agent_id", agentIds)
         .gte("visit_date", periodStart)
         .lte("visit_date", periodEnd)
         .order("visit_date", { ascending: true })
+        .order("id", { ascending: true })
         .range(offset, offset + PAGE_SIZE - 1);
       const { data: page, error } = await query;
       if (error) throw new Error(error.message);
@@ -221,7 +222,11 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
       return bucket;
     };
 
+    // Denominador do IIP/taxa de foco: só imóveis INSPECIONADOS (visitados).
+    // Fechado/recusa/abandonado não foi inspecionado e não dilui a taxa.
+    const INSPECTED_STATUSES = new Set(["visited", "treated", "partial", "partially_visited"]);
     for (const visit of visits) {
+      if (!visit.property_id) continue;
       const property = propertyById.get(visit.property_id) as any;
       const block = property?.block_id ? blockById.get(property.block_id) as any : null;
       const subarea = block?.subarea_id ? subareaById.get(block.subarea_id) as any : null;
@@ -252,8 +257,10 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
         pendingFocusPropertyIds: new Set<string>(),
       }));
 
-      areaBucket.visitedPropertyIds.add(propertyId);
-      neighborhoodBucket.visitedPropertyIds.add(propertyId);
+      if (INSPECTED_STATUSES.has(String(visit.status ?? "").toLowerCase())) {
+        areaBucket.visitedPropertyIds.add(propertyId);
+        neighborhoodBucket.visitedPropertyIds.add(propertyId);
+      }
 
       const focusClass = classifyFocus(visit);
       // 1 foco = 1 unidade de depósito com foco (Σ quantity dos depósitos).
@@ -310,14 +317,14 @@ export const getFocusAreaStatistics = createServerFn({ method: "POST" })
 
     const byNeighborhood: FocusNeighborhoodRow[] = Array.from(neighborhoodBuckets.entries())
       .map(([, bucket]) => ({ areaId: bucket.areaId, area: bucket.area, neighborhood: bucket.neighborhood, ...toRow(bucket) }))
-      .filter((row) => row.focusEvents > 0)
+      .filter((row) => row.focusEvents > 0 || row.pendingFocusEvents > 0)
       .sort((a, b) => b.focusProperties - a.focusProperties || b.focusEvents - a.focusEvents);
 
     const totalEvents = byArea.reduce((sum, row) => sum + row.focusEvents, 0);
-    const totalFocusProperties = new Set(visits.filter((visit) => classifyFocus(visit) === "positive").map((visit) => String(visit.property_id))).size;
+    const totalFocusProperties = new Set(visits.filter((visit) => visit.property_id && classifyFocus(visit) === "positive").map((visit) => String(visit.property_id))).size;
     const totalPendingEvents = byArea.reduce((sum, row) => sum + row.pendingFocusEvents, 0);
-    const totalPendingFocusProperties = new Set(visits.filter((visit) => classifyFocus(visit) === "pending").map((visit) => String(visit.property_id))).size;
-    const totalVisitedProperties = new Set(visits.map((visit) => String(visit.property_id))).size;
+    const totalPendingFocusProperties = new Set(visits.filter((visit) => visit.property_id && classifyFocus(visit) === "pending").map((visit) => String(visit.property_id))).size;
+    const totalVisitedProperties = new Set(visits.filter((visit) => visit.property_id && INSPECTED_STATUSES.has(String(visit.status ?? "").toLowerCase())).map((visit) => String(visit.property_id))).size;
     const monthlyTrend = Array.from(monthBuckets.entries())
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([period, bucket]) => ({

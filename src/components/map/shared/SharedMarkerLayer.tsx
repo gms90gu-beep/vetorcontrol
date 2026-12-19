@@ -3,7 +3,7 @@ import { useEffect, useMemo } from "react";
 import L from "leaflet";
 import { useSharedMap } from "./context";
 import { useMarkerCluster } from "./hooks/useMarkerCluster";
-import { classifyProperty, MARKER_COLORS, type MarkerStatus } from "./providers";
+import { classifyProperty, escapeHtml, MARKER_COLORS, type MarkerStatus } from "./providers";
 import { useFitBounds } from "./hooks/useFitBounds";
 
 export type SharedMarkerPoint = {
@@ -14,6 +14,7 @@ export type SharedMarkerPoint = {
   // Para classificação automática quando status não é informado
   has_confirmed_positive_focus?: boolean | null;
   has_focus_found?: boolean | null;
+  focus_analysis_status?: string | null;
   /** @deprecated ver classifyProperty — legado, tratado como foco em análise. */
   had_previous_focus?: boolean | null;
   has_pendency?: boolean | null;
@@ -55,6 +56,7 @@ export function SharedMarkerLayer({
           : classifyProperty({
               has_confirmed_positive_focus: p.has_confirmed_positive_focus,
               has_focus_found: p.has_focus_found,
+              focus_analysis_status: p.focus_analysis_status,
               had_previous_focus: p.had_previous_focus,
               has_pendency: p.has_pendency,
               type: p.type,
@@ -68,7 +70,8 @@ export function SharedMarkerLayer({
         });
 
         if (p.popupHtml) m.bindPopup(p.popupHtml);
-        if (p.tooltip) m.bindTooltip(p.tooltip, { direction: "top", offset: [0, -8] });
+        // Tooltip é texto do dado operacional: escapar (popupHtml é HTML do chamador, que deve escapar os campos — ver escapeHtml).
+        if (p.tooltip) m.bindTooltip(escapeHtml(p.tooltip), { direction: "top", offset: [0, -8] });
         if (onClick) m.on("click", () => onClick(p));
         return m;
       }),

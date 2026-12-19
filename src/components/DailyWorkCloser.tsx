@@ -2226,7 +2226,9 @@ export function DailyWorkCloser({
             strategicPointsWorked: snap.strategicPointsWorked,
           },
         });
-        if (integrityReport.ok) {
+        if (!integrityReport.verified) {
+          toast.warning("Integridade da Produção: não verificado (sem conexão ou sem dados para conferir) — será conferido na sincronização.");
+        } else if (integrityReport.ok) {
           toast.success(`Integridade da Produção: ${integrityReport.score}%`);
         } else {
           toast.warning(

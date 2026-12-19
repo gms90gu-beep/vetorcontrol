@@ -94,6 +94,7 @@ export function AgentDashboard() {
   const [focusStats, setFocusStats] = useState<FocusStats>(EMPTY_FOCUS);
   const [blockStats, setBlockStats] = useState({ atual: "—", concluidos: 0, concluidosSemana: 0, pendentes: 0 });
   const [hasActiveSession, setHasActiveSession] = useState(false);
+  const [openSession, setOpenSession] = useState<{ status: string; block_number?: string | number | null } | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
 
   useEffect(() => {
@@ -120,6 +121,11 @@ export function AgentDashboard() {
           listLocal<any>("property_pendencies", (p) => p.agent_id === user.id && !p.resolved_at),
           listLocal<any>("field_work_sessions", (s) => s.user_id === user.id && ["in_progress", "paused"].includes(s.status)),
         ]);
+        if (!cancelled && localSessions.length > 0) {
+          // Jornada aberta (inclusive pausada) visível mesmo sem visita local.
+          setHasActiveSession(true);
+          setOpenSession(localSessions[0]);
+        }
         if (!cancelled && localVisits.length > 0) {
           const depsByVisit = new Map<string, any[]>();
           for (const d of localDeposits) {
@@ -402,6 +408,7 @@ export function AgentDashboard() {
 
       if (!cancelled) {
         setHasActiveSession(!!active);
+        if (active) setOpenSession(active as any);
         const concluidos = cycleProgress.filter((p) => p.status === "COMPLETED").length;
         const pendentes = cycleProgress.filter(
           (p) => p.status === "IN_PROGRESS" || p.status === "PAUSED",
@@ -448,7 +455,7 @@ export function AgentDashboard() {
           setLoadError(
             navigator.onLine
               ? `Falha ao carregar ${message}`
-              : "Sem conexão — mostrando apenas os dados salvos no aparelho.",
+              : "Sem conexão — números apenas do aparelho, sem reconciliar com o servidor (podem estar incompletos até sincronizar).",
           );
         }
       }
@@ -538,7 +545,17 @@ export function AgentDashboard() {
           </button>
         )}
 
-        {!hasActiveSession && (
+        {hasActiveSession ? (
+          <button
+            onClick={() => navigate({ to: "/field-work" })}
+            className={`w-full flex items-center justify-center gap-2 font-bold text-[13px] text-white rounded-xl py-3 active:scale-[0.98] transition-transform ${openSession?.status === "paused" ? "bg-amber-600" : "bg-emerald-600"}`}
+          >
+            <PlayCircle className="h-5 w-5" />
+            {openSession?.status === "paused"
+              ? `Continuar jornada${openSession?.block_number ? ` — Q. ${openSession.block_number}` : ""} (pausada)`
+              : `Continuar jornada${openSession?.block_number ? ` — Q. ${openSession.block_number}` : ""} (em andamento)`}
+          </button>
+        ) : (
           <button
             onClick={() => navigate({ to: "/field-work" })}
             className="w-full flex items-center justify-center gap-2 font-bold text-[13px] bg-emerald-600 text-white rounded-xl py-3 active:scale-[0.98] transition-transform"

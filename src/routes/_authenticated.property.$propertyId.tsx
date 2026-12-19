@@ -84,7 +84,7 @@ export const Route = createFileRoute("/_authenticated/property/$propertyId")({
   component: PropertyVisitPage,
 });
 
-function BooleanButton({ value, onChange, label }: { value: boolean, onChange: (v: boolean) => void, label: string }) {
+function BooleanButton({ value, onChange, label, disabled }: { value: boolean, onChange: (v: boolean) => void, label: string, disabled?: boolean }) {
   return (
     <div className="flex flex-col gap-2">
       <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground ml-1">{label}</span>
@@ -92,6 +92,7 @@ function BooleanButton({ value, onChange, label }: { value: boolean, onChange: (
         <Button 
           type="button"
           variant={value === true ? "default" : "outline"}
+          disabled={disabled}
           onClick={() => onChange(true)}
           className={`h-12 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all ${value === true ? 'bg-emerald-600 hover:bg-emerald-700 shadow-lg shadow-emerald-200' : 'border-slate-200'}`}
         >
@@ -100,6 +101,7 @@ function BooleanButton({ value, onChange, label }: { value: boolean, onChange: (
         <Button 
           type="button"
           variant={value === false ? "default" : "outline"}
+          disabled={disabled}
           onClick={() => onChange(false)}
           className={`h-12 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all ${value === false ? 'bg-red-500 hover:bg-red-600 shadow-lg shadow-red-200' : 'border-slate-200'}`}
         >
@@ -233,8 +235,12 @@ function PropertyVisitPage() {
 
   // Marca formulário como sujo quando o usuário edita campos
   useEffect(() => {
-    if (isLoading || justSaved) return;
+    if (isLoading) return;
+    // Editar depois de salvar volta a ser "não salvo": sem resetar o
+    // justSaved, a correção seguinte saía sem aviso ao navegar (análise 18/12).
+    if (justSaved) setJustSaved(false);
     setIsDirty(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, activity, routineData, surveyData, pendingData, deposits]);
 
   // Ao terminar o carregamento, o estado inicial é considerado limpo
@@ -548,7 +554,7 @@ function PropertyVisitPage() {
             remote: () =>
               supabase
                 .from("visits")
-                .select("id, property_id, agent_id, cycle_id, field_work_session_id, status, activity_type, has_focus, sample_collected, tubitos_coletados, treatment_applied, treatment_amount, larvicide_unit, treated_deposits, elimination_done, elimination_amount, notes, guidance_given, is_recovered, visit_date")
+                .select("id, property_id, agent_id, cycle_id, field_work_session_id, status, activity_type, has_focus, sample_collected, focus_analysis_status, tubitos_coletados, treatment_applied, treatment_amount, larvicide_unit, treated_deposits, elimination_done, elimination_amount, notes, guidance_given, is_recovered, visit_date")
                 .eq("property_id", propertyId as string)
                 .eq("agent_id", user.id)
                 .eq("cycle_id", session.cycle_id as string)
@@ -1552,11 +1558,15 @@ function PropertyVisitPage() {
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="space-y-6">
-                    <BooleanButton 
-                      label="Foco identificado na visita?" 
-                      value={surveyData.hasFocus} 
-                      onChange={(v) => { setSurveyData(prev => ({...prev, hasFocus: v, sampleCollected: v, focusAnalysisStatus: v ? (prev.focusAnalysisStatus || "pending") : null})); if (!v) setDeposits(prev => prev.map(d => ({...d,focusFound:false}))); }}
+                    <BooleanButton
+                      label="Foco identificado na visita?"
+                      value={surveyData.hasFocus}
+                      disabled={["positive", "negative", "inconclusive"].includes(surveyData.focusAnalysisStatus ?? "")}
+                      onChange={(v) => { setSurveyData(prev => ({...prev, hasFocus: v, sampleCollected: v, focusAnalysisStatus: v ? (prev.focusAnalysisStatus || "pending") : null})); if (!v) setDeposits(prev => prev.map(d => ({...d, focusFound: false, positive: false}))); }}
                     />
+                    {["positive", "negative", "inconclusive"].includes(surveyData.focusAnalysisStatus ?? "") && (
+                      <p className="text-xs text-amber-800">Resultado do laboratório já lançado para esta coleta — o foco não pode ser desmarcado aqui. Correção é pelo supervisor/coordenador em Amostras e resultados.</p>
+                    )}
                     <p className="text-xs text-blue-800">Foco encontrado significa coleta realizada. Marque também a coluna Foco nos depósitos coletados. Ao salvar, ficará aguardando resultado em Minhas amostras e, após sincronizar, para o supervisor.</p>
                     {(surveyData.hasFocus || deposits.some((deposit) => deposit.selected && (deposit.focusFound || deposit.positive))) && surveyData.sampleCollected && (
                       <div className="space-y-2 rounded-2xl border border-blue-100 bg-blue-50 p-4">

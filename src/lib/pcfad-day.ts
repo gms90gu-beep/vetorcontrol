@@ -62,6 +62,11 @@ function sortBlocks(list: Iterable<string>) {
   });
 }
 
+/** Status de quarteirão concluído gravado em caixa variada ('COMPLETED' × 'completed'). */
+export function isBlockProgressCompleted(status: unknown): boolean {
+  return String(status ?? "").trim().toUpperCase() === "COMPLETED";
+}
+
 export function pcfadDayBlockLabel(list: string[]) {
   return list.length ? list.join(", ") : PCFAD_DAY_DASH;
 }
@@ -134,11 +139,11 @@ export async function buildPcfadDayData(recordId: string): Promise<PcfadDayData 
     let q = supabase
       .from("block_progress")
       .select("block_number, status, last_operational_date")
-      .eq("agent_id", agentAuthId)
-      .eq("status", "completed");
+      .eq("agent_id", agentAuthId);
     if (cycleId) q = q.eq("cycle_id", cycleId);
     const { data: bp } = await q;
     for (const b of (bp as any[]) || []) {
+      if (!isBlockProgressCompleted(b.status)) continue;
       const num = String(b.block_number ?? "").trim();
       if (!num) continue;
       // Concluídos NO DIA: quando a última data operacional do bloco é a do boletim.
@@ -164,7 +169,8 @@ export async function buildPcfadDayData(recordId: string): Promise<PcfadDayData 
     depTotal,
     depTreated: n(r.deposits_treated),
     depEliminated: n(r.deposits_eliminated),
-    larvicideType: r.larvicide_unit ? String(r.larvicide_unit) : PCFAD_DAY_DASH,
+    // Tipo ≠ unidade: a unidade (g/mL) não é o tipo do larvicida.
+    larvicideType: r.larvicide_type ? String(r.larvicide_type) : PCFAD_DAY_DASH,
     larvicideTreatedDeposits: n(r.deposits_treated),
     larvicideGrams: n(r.larvicide_amount),
     samples: n(r.samples_collected),

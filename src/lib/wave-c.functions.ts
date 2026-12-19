@@ -816,6 +816,9 @@ async function readPropertyMapPoints(data: { from: string; to: string; cycleIds?
 
     const sampleStatesByProp = new Map<string, { pending: number; negative: number; inconclusive: number }>();
     const focusFoundByProp = new Map<string, number>();
+    // Unidades ainda EM ANÁLISE por imóvel — negativo/inconclusivo já
+    // analisado não entra em has_observed_focus nem no risk_score.
+    const pendingFocusByProp = new Map<string, number>();
     // Visitas com foco encontrado, por imóvel — SÓ para a recorrência
     // (foco em 2+ visitas), que continua por visita, não por unidade.
     const focusFoundVisitsByProp = new Map<string, number>();
@@ -833,7 +836,10 @@ async function readPropertyMapPoints(data: { from: string; to: string; cycleIds?
       if (v.has_focus || v.sample_collected) {
         // Recorrência é por VISITA (foco em 2+ visitas no imóvel), não por
         // unidade de depósito — contador separado (ver `recurrent` abaixo).
-        focusFoundVisitsByProp.set(v.property_id, (focusFoundVisitsByProp.get(v.property_id) ?? 0) + 1);
+        // Visita já analisada negativa/inconclusiva não alimenta risco.
+        if (v.focus_analysis_status !== "negative" && v.focus_analysis_status !== "inconclusive") {
+          focusFoundVisitsByProp.set(v.property_id, (focusFoundVisitsByProp.get(v.property_id) ?? 0) + 1);
+        }
         const states = sampleStatesByProp.get(v.property_id) ?? { pending: 0, negative: 0, inconclusive: 0 };
         if (v.focus_analysis_status === "negative") states.negative++;
         else if (v.focus_analysis_status === "inconclusive") states.inconclusive++;
@@ -874,6 +880,9 @@ async function readPropertyMapPoints(data: { from: string; to: string; cycleIds?
         if (v.has_focus || v.sample_collected) {
           const units = countFoundFoci(depByVisit.get(v.id) || []);
           focusFoundByProp.set(v.property_id, (focusFoundByProp.get(v.property_id) ?? 0) + (units > 0 ? units : 1));
+          if (v.focus_analysis_status !== "negative" && v.focus_analysis_status !== "inconclusive" && v.focus_analysis_status !== "positive") {
+            pendingFocusByProp.set(v.property_id, (pendingFocusByProp.get(v.property_id) ?? 0) + (units > 0 ? units : 1));
+          }
         }
       }
     }
@@ -886,6 +895,8 @@ async function readPropertyMapPoints(data: { from: string; to: string; cycleIds?
     for (const v of visits) {
       if (positiveVisitIds.has(v.id) && !v.focus_analysis_status && (v.has_focus || v.sample_collected)) {
         const states = sampleStatesByProp.get(v.property_id); if (states) states.pending = Math.max(0, states.pending - 1);
+        const units = countFoundFoci(depByVisit.get(v.id) || []);
+        pendingFocusByProp.set(v.property_id, Math.max(0, (pendingFocusByProp.get(v.property_id) ?? 0) - (units > 0 ? units : 1)));
       }
     }
     for (const visitId of positiveVisitIds) {
@@ -928,7 +939,8 @@ async function readPropertyMapPoints(data: { from: string; to: string; cycleIds?
       // Recorrência = foco em 2+ VISITAS no imóvel (não unidades de depósito).
       const recurrent = (focusFoundVisitsByProp.get(p.id) ?? 0) >= 2;
       const isPe = p.type === "strategic_point";
-      const score = foci * 3 + Math.max(0, focusFound - foci) * 2 + pend * 2 + (recurrent ? 2 : 0) + (isPe ? 1 : 0);
+      const pendingFocus = pendingFocusByProp.get(p.id) ?? 0;
+      const score = foci * 3 + pendingFocus * 2 + pend * 2 + (recurrent ? 2 : 0) + (isPe ? 1 : 0);
       return {
         id: p.id,
         number: p.number ?? null,
@@ -940,7 +952,7 @@ async function readPropertyMapPoints(data: { from: string; to: string; cycleIds?
         status: p.status ?? null,
         last_visit_status: lastStatusByProp.get(p.id) ?? null,
         has_pendency: pend > 0,
-        has_observed_focus: focusFound > 0,
+        has_observed_focus: (pendingFocusByProp.get(p.id) ?? 0) > 0,
         has_positive_focus: foci > 0,
         sample_pending_count: sampleStatesByProp.get(p.id)?.pending ?? 0,
         sample_negative_count: sampleStatesByProp.get(p.id)?.negative ?? 0,

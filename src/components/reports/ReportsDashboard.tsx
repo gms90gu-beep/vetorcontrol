@@ -22,7 +22,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { FocusAreaDashboard } from "./FocusAreaDashboard";
 import { useAuth } from "@/hooks/useAuth";
 import { listPermittedAgentProfiles } from "@/lib/permitted-agents";
-import { useSearch } from "@tanstack/react-router";
+import { useSearch, useNavigate } from "@tanstack/react-router";
 import { readAllQueryPages } from "@/lib/query-pages";
 import { isClosedDaily } from "@/lib/management-metrics";
 
@@ -30,6 +30,8 @@ import { isClosedDaily } from "@/lib/management-metrics";
 export function ReportsDashboard() {
   const { user, role } = useAuth();
   const search = useSearch({ from: "/_authenticated/reports" });
+  const navigate = useNavigate();
+  const [showAllRanking, setShowAllRanking] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [focusDashboardOpen, setFocusDashboardOpen] = useState(false);
   const { userRole } = useOperationalDate();
@@ -393,7 +395,7 @@ export function ReportsDashboard() {
         <div>
           <div className="flex items-center gap-2 mb-1">
             <Badge className="bg-blue-600 text-white font-black text-[9px] uppercase tracking-widest px-2 py-0.5 rounded-md">VetorControl Intelligence</Badge>
-            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">• Real Time Data</span>
+            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">• Diárias encerradas</span>
           </div>
           <h2 className="text-4xl font-black tracking-tighter text-slate-900 uppercase">Inteligência Operacional</h2>
           <p className="text-sm font-bold text-slate-500 mt-1">Dashboards analíticos e cobertura territorial</p>
@@ -530,12 +532,12 @@ export function ReportsDashboard() {
         <div className="flex items-center justify-between mb-6">
           <div>
             <h3 className="text-lg font-black uppercase tracking-tighter text-slate-800">Ranking de Produtividade</h3>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Top performance da semana</p>
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Imóveis trabalhados no período filtrado · diárias encerradas</p>
           </div>
-          <Button variant="ghost" className="text-blue-600 font-bold text-xs">Ver todos</Button>
+          {chartData.production.length > 3 && <Button variant="ghost" className="text-blue-600 font-bold text-xs" onClick={() => setShowAllRanking((v) => !v)}>{showAllRanking ? "Ver menos" : "Ver todos"}</Button>}
         </div>
         <div className="space-y-4">
-          {chartData.production.length > 0 ? chartData.production.slice(0, 3).map((agent: any, i) => (
+          {chartData.production.length > 0 ? chartData.production.slice(0, showAllRanking ? undefined : 3).map((agent: any, i) => (
             <div key={i} className="flex items-center justify-between p-4 rounded-2xl bg-slate-50 border border-slate-100/50">
               <div className="flex items-center gap-4">
                 <div className="h-10 w-10 rounded-xl bg-white border border-slate-100 flex items-center justify-center font-black text-slate-400 text-xs">#{i+1}</div>
@@ -568,8 +570,8 @@ export function ReportsDashboard() {
             <div className="relative z-10">
               <Badge className="bg-emerald-500 mb-6 font-black uppercase tracking-widest text-[9px]">Acesso Supervisor</Badge>
               <h3 className="text-3xl font-black uppercase tracking-tighter mb-4 leading-none">Painel de<br/>Alta Performance</h3>
-              <p className="text-slate-400 text-sm mb-8 max-w-xs font-medium leading-relaxed">Monitore o ranking da equipe, identifique gargalos operacionais e acompanhe o progresso de cada área em tempo real.</p>
-              <Button className="bg-white text-slate-900 hover:bg-slate-100 rounded-[1.25rem] h-14 px-10 font-black uppercase tracking-widest text-xs shadow-lg shadow-white/10 group-hover:translate-x-2 transition-transform">
+              <p className="text-slate-400 text-sm mb-8 max-w-xs font-medium leading-relaxed">Monitore o ranking da equipe, identifique gargalos operacionais e acompanhe o progresso de cada área.</p>
+              <Button onClick={() => navigate({ to: "/supervision" })} className="bg-white text-slate-900 hover:bg-slate-100 rounded-[1.25rem] h-14 px-10 font-black uppercase tracking-widest text-xs shadow-lg shadow-white/10 group-hover:translate-x-2 transition-transform">
                 Entrar no Modo Supervisão <ChevronRight className="ml-2 h-4 w-4" />
               </Button>
             </div>

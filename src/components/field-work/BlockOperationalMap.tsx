@@ -5,7 +5,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
-import { SharedMap, SharedMarkerLayer, MARKER_COLORS, type MarkerStatus } from "@/components/map/shared";
+import { SharedMap, SharedMarkerLayer, MARKER_COLORS, escapeHtml, type MarkerStatus } from "@/components/map/shared";
+import { classifyFocusVisit } from "@/lib/confirmed-focus";
 
 type Property = {
   id: string;
@@ -21,6 +22,7 @@ type Visit = {
   property_id: string;
   status?: string | null;
   has_focus?: boolean | null;
+  sample_collected?: boolean | null;
   visit_date?: string | null;
   focus_analysis_status?: string | null;
   visit_deposits?: Array<{ is_positive?: boolean | null }> | null;
@@ -45,6 +47,8 @@ const FILTERS: { key: FilterKey; label: string }[] = [
 const LEGEND = [
   { color: MARKER_COLORS.focus, label: "Foco positivo" },
   { color: MARKER_COLORS.focus_found, label: "Foco em análise" },
+  { color: MARKER_COLORS.focus_negative, label: "Analisado — negativo" },
+  { color: MARKER_COLORS.focus_inconclusive, label: "Analisado — inconclusivo" },
   { color: MARKER_COLORS.refused, label: "Fechada/Recusada" },
   { color: MARKER_COLORS.clean, label: "Visitado" },
   { color: MARKER_COLORS.pendency, label: "Pendente" },
@@ -73,12 +77,13 @@ interface Props {
  * (PR #56); a regra do servidor está na migration 0012.
  */
 function classify(p: Property, v?: Visit): { status: MarkerStatus; label: string } {
-  if (v?.has_focus) {
-    if (v.focus_analysis_status === "positive") return { status: "focus", label: "Foco positivo" };
-    if (Array.isArray(v.visit_deposits) && v.visit_deposits.some((d) => d?.is_positive === true))
-      return { status: "focus", label: "Foco positivo" };
-    return { status: "focus_found", label: "Foco em análise" };
-  }
+  // Classificação canônica: negativo/inconclusivo já analisado NÃO fica
+  // "em análise" para sempre; coleta sem has_focus também aparece.
+  const focusState = classifyFocusVisit(v);
+  if (focusState === "positive") return { status: "focus", label: "Foco positivo" };
+  if (focusState === "negative") return { status: "focus_negative", label: "Analisado — negativo" };
+  if (focusState === "inconclusive") return { status: "focus_inconclusive", label: "Analisado — inconclusivo" };
+  if (focusState === "pending") return { status: "focus_found", label: "Foco em análise" };
   if ((p.type || "").toUpperCase() === "PE" || (p.type || "").toLowerCase() === "strategic_point")
     return { status: "strategic", label: "Ponto Estratégico" };
   if (v?.status === "refused") return { status: "refused", label: "Recusada" };
@@ -109,7 +114,7 @@ export function BlockOperationalMap({
       const hasGeo = p.latitude != null && p.longitude != null;
       const t = (p.type || "").toUpperCase();
       switch (filter) {
-        case "focus": return !!v?.has_focus;
+        case "focus": return classifyFocusVisit(v) !== "none";
         case "refused": return !!v && v.status === "refused";
         case "closed": return !!v && v.status === "closed";
         case "visited": return !!v && v.status === "visited";
@@ -134,12 +139,12 @@ export function BlockOperationalMap({
         const nav = `https://www.google.com/maps/dir/?api=1&destination=${p.latitude},${p.longitude}`;
         const popupHtml = `
           <div style="font-family:system-ui;font-size:12px;min-width:180px">
-            <div style="font-weight:800;margin-bottom:2px">Nº ${p.number ?? "—"}${p.complement ? " · " + p.complement : ""}</div>
-            <div style="color:#64748b;margin-bottom:4px">${p.street_name ?? ""}</div>
+            <div style="font-weight:800;margin-bottom:2px">Nº ${escapeHtml(p.number ?? "—")}${p.complement ? " · " + escapeHtml(p.complement) : ""}</div>
+            <div style="color:#64748b;margin-bottom:4px">${escapeHtml(p.street_name ?? "")}</div>
             <div style="margin-bottom:6px"><span style="color:${MARKER_COLORS[cls.status]}">●</span> ${cls.label}</div>
             ${workedDate ? `<div style="color:#059669;margin-bottom:6px;font-weight:700">Trabalhado em ${workedDate}</div>` : ""}
             <div style="display:flex;gap:6px;margin-top:6px">
-              <a href="/property/${p.id}?sessionId=${encodeURIComponent(sessionId)}" style="flex:1;text-align:center;background:#0f172a;color:#fff;padding:6px 8px;border-radius:6px;text-decoration:none;font-weight:700">Abrir Visita</a>
+              <a href="/property/${encodeURIComponent(p.id)}?sessionId=${encodeURIComponent(sessionId)}" style="flex:1;text-align:center;background:#0f172a;color:#fff;padding:6px 8px;border-radius:6px;text-decoration:none;font-weight:700">Abrir Visita</a>
               <a href="${nav}" target="_blank" rel="noopener" style="flex:1;text-align:center;background:#3b82f6;color:#fff;padding:6px 8px;border-radius:6px;text-decoration:none;font-weight:700">🧭 Navegar</a>
             </div>
           </div>

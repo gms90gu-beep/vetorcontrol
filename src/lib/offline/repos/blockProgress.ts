@@ -39,9 +39,13 @@ export interface BlockProgress {
   pending_properties: number;
   closed_properties: number;
   recovered_properties: number;
+  /** @deprecated contador morto (sempre 0 no cliente) — não usar; foco positivo vem de confirmed-focus.ts. Mantido só por espelhar a coluna. */
   positive_focus: number;
+  /** @deprecated contador morto (sempre 0 no cliente) — não usar. */
   negative_focus: number;
+  /** @deprecated contador morto (sempre 0 no cliente) — não usar. */
   tb_properties: number;
+  /** @deprecated contador morto (sempre 0 no cliente) — não usar. */
   pe_properties: number;
   started_at: string | null;
   completed_at: string | null;

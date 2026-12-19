@@ -25,6 +25,18 @@ export const Route = createFileRoute("/_authenticated/amostras")({
 });
 const labels: Record<string, string> = { pending: "Aguardando análise", positive: "Positivo", negative: "Negativo", inconclusive: "Inconclusivo" };
 function date(value: string) { return value.includes("T") ? new Date(value).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : value.split("-").reverse().join("/"); }
+/** Idade da coleta aguardando análise, em dias operacionais (America/Sao_Paulo). */
+function sampleAgeDays(value: string): number {
+  const day = toOperationalDate(value);
+  if (!day) return 0;
+  const ms = Date.parse(`${getOperationalDate()}T12:00:00-03:00`) - Date.parse(`${day}T12:00:00-03:00`);
+  return Math.max(0, Math.round(ms / 86400000));
+}
+function AgeBadge({ visitDate }: { visitDate: string }) {
+  const days = sampleAgeDays(visitDate);
+  const label = days === 0 ? "coletada hoje" : days === 1 ? "aguardando há 1 dia" : `aguardando há ${days} dias`;
+  return <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-bold ${days > 7 ? "bg-red-100 text-red-800" : days > 3 ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"}`}>{label}{days > 7 ? " ⚠" : ""}</span>;
+}
 function SamplesPage() {
   const { user, role } = useAuth();
   const cache = useQueryClient();
@@ -86,12 +98,12 @@ function SamplesPage() {
     {localSamples.length > 0 && <section className="space-y-2"><h2 className="font-semibold">Coletas aguardando sincronização ({localSamples.length})</h2>{localSamples.map(sample => <Card key={sample.id}><CardContent className="p-4"><p>Imóvel {sample.property_number} · Quart. {sample.block_number} · {sample.street}</p><p>Coleta: {date(sample.visit_date)} · Aguardando resultado e sincronização</p>{sample.sync_error && <p className="text-destructive">Falha de envio: {sample.sync_error}</p>}<p className="text-xs text-muted-foreground">Registro preservado na fila. Não é necessário coletar ou cadastrar novamente.</p></CardContent></Card>)}</section>}
     {online && query.isLoading ? <p>Carregando coletas…</p> : query.error ? <p role="alert" className="text-destructive">{query.error.message}</p> : <>
       {online && !query.data?.samples.length && !localSamples.length && <p>Nenhuma coleta sincronizada encontrada nos filtros selecionados.</p>}
-      <div className="grid gap-3 md:grid-cols-2">{query.data?.samples.map(sample => <Card key={sample.id}><CardContent className="p-4 space-y-2">
+      <div className="grid gap-3 md:grid-cols-2">{[...(query.data?.samples ?? [])].sort((a, b) => (a.status === "pending" && b.status === "pending" ? String(a.visit_date).localeCompare(String(b.visit_date)) : a.status === "pending" ? -1 : b.status === "pending" ? 1 : 0)).map(sample => <Card key={sample.id}><CardContent className="p-4 space-y-2">
         <p className="font-semibold">Imóvel {sample.property_number} · Quart. {sample.block_number}</p>
         <p className="text-sm">{sample.street} · {sample.agent_name}</p>
         <p className="text-sm">Coleta: {date(sample.visit_date)} · {sample.cycle_name} · {sample.tubes || 0} tubito(s)</p>
         <p className="text-sm">Depósitos com foco/coleta: {sample.deposits.map(d => `${d.type_code} (${d.quantity})`).join(", ") || "Nenhum registrado"}</p>
-        <p className="font-semibold">{labels[sample.status]}</p>
+        <p className="font-semibold">{labels[sample.status]} {sample.status === "pending" && <AgeBadge visitDate={sample.visit_date} />}</p>
         <Button variant="outline" onClick={() => setSelected(sample)}>{sample.can_record && sample.status === "pending" ? "Lançar resultado" : "Ver resultado e histórico"}</Button>
       </CardContent></Card>)}</div>
       <div className="flex items-center gap-3"><Button variant="outline" disabled={page === 0} onClick={() => { setPage(page - 1); setSelected(null); }}>Anterior</Button><span>Página {page + 1} · {query.data?.total ?? 0} coleta(s) nos filtros</span><Button variant="outline" disabled={query.isFetching || (page + 1) * 50 >= (query.data?.total ?? 0)} onClick={() => { setPage(page + 1); setSelected(null); }}>Próxima</Button></div>
@@ -102,7 +114,8 @@ function SamplesPage() {
 function ResultForm({ sample, onClose }: { sample: FocusSample; onClose: () => void }) {
   const save = useServerFn(recordFocusResult);
   const cache = useQueryClient();
-  const [status, setStatus] = useState<"positive" | "negative" | "inconclusive">(sample.status === "pending" ? "positive" : sample.status);
+  const [status, setStatus] = useState<"" | "positive" | "negative" | "inconclusive">(sample.status === "pending" ? "" : sample.status);
+  const [confirming, setConfirming] = useState(false);
   const [positiveIds, setPositive] = useState(sample.deposits.filter(d => d.positive).map(d => d.id));
   const latest = sample.history[0];
   const [reference, setReference] = useState(latest?.reference ?? "");
@@ -112,9 +125,11 @@ function ResultForm({ sample, onClose }: { sample: FocusSample; onClose: () => v
   const [requestId, setRequest] = useState(() => crypto.randomUUID());
   useEffect(() => { document.getElementById("focus-result-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }); }, []);
   const editable = sample.can_record && (sample.status === "pending" || sample.can_correct);
-  const change = () => setRequest(crypto.randomUUID());
+  const change = () => { setRequest(crypto.randomUUID()); setConfirming(false); };
   async function submit(e: React.FormEvent) {
-    e.preventDefault(); if (busy) return;
+    e.preventDefault(); if (busy || !status) return;
+    // Confirmação com resumo antes de gravar: um clique não lança mais direto.
+    if (!confirming) { setConfirming(true); return; }
     if (!navigator.onLine) { toast.error("Conecte-se para confirmar o resultado. Nenhum dado foi enviado."); return; }
     setBusy(true);
     try {
@@ -131,13 +146,22 @@ function ResultForm({ sample, onClose }: { sample: FocusSample; onClose: () => v
     {sample.needs_focus_identification && sample.status === "pending" && <IdentifyDeposits sample={sample} onSaved={onClose} />}
     {editable && !sample.needs_focus_identification ? <form onSubmit={submit} className="space-y-3">
       <p className="text-sm">Somente depósitos marcados pelo agente como foco/coleta: {sample.deposits.map(d => `${d.type_code} (${d.quantity})`).join(", ")}</p>
-      <label className="block text-sm">Resultado<select className="block border rounded p-2" value={status} onChange={e => { setStatus(e.target.value as typeof status); change(); }}>{["positive","negative","inconclusive"].map(s => <option key={s} value={s}>{labels[s]}</option>)}</select></label>
+      <label className="block text-sm">Resultado<select required className="block border rounded p-2" value={status} onChange={e => { setStatus(e.target.value as typeof status); change(); }}><option value="">Selecione o resultado do laudo</option>{["positive","negative","inconclusive"].map(s => <option key={s} value={s}>{labels[s]}</option>)}</select></label>
       {status === "positive" && <fieldset className="border rounded p-3"><legend>Marque os depósitos positivos no laudo</legend><p className="text-xs text-muted-foreground">Apenas depósitos coletados aparecem. Os não marcados serão registrados como não positivos neste resultado.</p>{sample.deposits.map(d => <label key={d.id} className="block text-sm"><input type="checkbox" checked={positiveIds.includes(d.id)} onChange={e => { setPositive(e.target.checked ? [...positiveIds,d.id] : positiveIds.filter(id => id !== d.id)); change(); }} /> {d.type_code} · quantidade registrada: {d.quantity}</label>)}{!sample.deposits.length && <p className="text-destructive">Não há depósitos vinculados. Confira o registro original antes de confirmar positivo.</p>}</fieldset>}
       <label className="block text-sm">Referência do laudo/laboratório<Input required minLength={2} maxLength={200} value={reference} onChange={e => { setReference(e.target.value); change(); }} /></label>
       <label className="block text-sm">Data da análise<Input type="date" required min={getOperationalDate(new Date(sample.visit_date))} max={getOperationalDate()} value={analysisDate} onChange={e => { setDate(e.target.value); change(); }} /></label>
       <label className="block text-sm">{sample.status === "pending" ? "Observação (opcional)" : "Justificativa da correção"}<textarea className="block w-full border rounded p-2" required={sample.status !== "pending"} minLength={sample.status === "pending" ? 0 : 5} maxLength={2000} value={reason} onChange={e => { setReason(e.target.value); change(); }} /></label>
       <p className="text-xs text-muted-foreground">A confirmação registra seu usuário e horário e atualiza a coleta original. Nenhuma nova visita será criada.</p>
-      <Button type="submit" disabled={busy || (status === "positive" && !positiveIds.length)}>{busy ? "Confirmando…" : sample.status === "pending" ? "Confirmar resultado" : "Confirmar correção"}</Button>
+      {confirming && status && <div role="alert" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+        <p className="font-bold">Confira antes de gravar:</p>
+        <p>Imóvel {sample.property_number} · Quart. {sample.block_number} · coleta de {date(sample.visit_date)} · agente {sample.agent_name}</p>
+        <p>Resultado: <b>{labels[status]}</b>{status === "positive" ? ` · depósitos positivos: ${sample.deposits.filter(d => positiveIds.includes(d.id)).map(d => `${d.type_code} (${d.quantity})`).join(", ") || "nenhum"}` : ""} · laudo {reference || "—"} · análise {date(analysisDate)}</p>
+        <p className="text-xs">Depois de gravado, a correção é feita pelo coordenador ou administrador.</p>
+      </div>}
+      <div className="flex gap-2">
+        <Button type="submit" disabled={busy || !status || (status === "positive" && !positiveIds.length)}>{busy ? "Gravando…" : confirming ? "Confirmar e gravar" : sample.status === "pending" ? "Revisar e confirmar resultado" : "Revisar e confirmar correção"}</Button>
+        {confirming && <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirming(false)}>Voltar e corrigir</Button>}
+      </div>
     </form> : <p className="text-sm">{sample.status === "pending" && sample.needs_focus_identification ? "Aguardando identificação dos depósitos coletados antes do resultado." : sample.can_record ? "Resultado confirmado. Correções devem ser feitas pelo coordenador ou administrador." : "Consulta do resultado. O lançamento é feito pelo supervisor da equipe."}</p>}
     <h3 className="font-semibold">Histórico</h3>
     {!sample.history.length && <p className="text-sm">Nenhum lançamento de laboratório registrado nesta área.{sample.status !== "pending" ? " A marcação existente foi preservada." : ""}</p>}

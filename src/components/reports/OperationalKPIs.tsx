@@ -42,23 +42,20 @@ export function OperationalKPIs({ data, isLoading }: OperationalKPIsProps) {
         icon={Home}
         color="text-blue-600" 
         bgColor="bg-blue-50" 
-        trend="0%" 
       />
       <KPICard 
         label="Cobertura %" 
         value={`${data.coverage}%`} 
         icon={Target} 
         color="text-emerald-600" 
-        bgColor="bg-emerald-50" 
-        trend="0%"
+        bgColor="bg-emerald-50"
       />
       <KPICard 
         label="Focos (+)" 
         value={data.focus} 
         icon={AlertTriangle} 
         color="text-red-600" 
-        bgColor="bg-red-50" 
-        trend="0%"
+        bgColor="bg-red-50"
         isCritical
       />
       <KPICard 
@@ -66,22 +63,20 @@ export function OperationalKPIs({ data, isLoading }: OperationalKPIsProps) {
         value={data.treated} 
         icon={CheckCircle2}
         color="text-cyan-600" 
-        bgColor="bg-cyan-50" 
-        trend="0%"
+        bgColor="bg-cyan-50"
       />
       <KPICard 
         label="Produtividade" 
         value={data.productivity} 
         icon={TrendingUp} 
         color="text-purple-600" 
-        bgColor="bg-purple-50" 
-        trend="0%"
+        bgColor="bg-purple-50"
       />
     </div>
   );
 }
 
-function KPICard({ label, value, icon: Icon, color, bgColor, trend, isCritical }: any) {
+function KPICard({ label, value, icon: Icon, color, bgColor, isCritical }: any) {
   return (
     <Card className="border-none shadow-sm hover:shadow-md transition-all duration-300 rounded-[2rem] overflow-hidden group">
       <CardContent className="p-5">
@@ -89,12 +84,7 @@ function KPICard({ label, value, icon: Icon, color, bgColor, trend, isCritical }
           <div className={cn("p-2.5 rounded-2xl transition-transform group-hover:scale-110 duration-300", bgColor)}>
             <Icon className={cn("h-5 w-5", color)} />
           </div>
-          <div className={cn(
-            "text-[9px] font-black px-2 py-1 rounded-full",
-            trend.startsWith('+') ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"
-          )}>
-            {trend}
-          </div>
+          {/* Sem tendência fixa inventada ("0%"): só exibir quando houver comparativo real. */}
         </div>
         <div>
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.15em] mb-1">{label}</p>

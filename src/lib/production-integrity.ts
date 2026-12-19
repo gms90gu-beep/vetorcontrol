@@ -27,7 +27,10 @@ export interface IntegrityDivergence {
 }
 
 export interface ProductionIntegrityReport {
-  score: number; // 0–100
+  score: number; // 0–100 — só vale quando verified=true
+  /** false = não foi possível verificar (offline/erro/sem checagens); score não é 100% real. */
+  verified: boolean;
+  unverifiedReason?: "offline" | "error" | "no_checks";
   totalChecks: number;
   divergences: IntegrityDivergence[];
   ok: boolean;
@@ -81,11 +84,13 @@ export async function runProductionIntegrity(
   console.log("[PRODUCTION_INTEGRITY_START]", { agentId, workDate, cycleId });
 
   const divergences: IntegrityDivergence[] = [];
+  let unverifiedReason: ProductionIntegrityReport["unverifiedReason"];
   const { startIso: startOfDay, endIso: endOfDay } = operationalDateBoundsUtcIso(workDate);
   let totalChecks = 0;
 
   try {
     if (!isOnline()) {
+      unverifiedReason = "offline";
       console.warn("[PRODUCTION_INTEGRITY_ERROR]", { reason: "offline", agentId, workDate });
     } else {
       // Visitas do servidor
@@ -165,23 +170,28 @@ export async function runProductionIntegrity(
       }
     }
   } catch (e: any) {
+    unverifiedReason = "error";
     console.error("[PRODUCTION_INTEGRITY_ERROR]", { reason: "exception", message: e?.message });
   }
+  if (!unverifiedReason && totalChecks === 0) unverifiedReason = "no_checks";
 
   const failed = divergences.length;
-  const score = totalChecks > 0 ? Math.max(0, Math.round(((totalChecks - failed) / totalChecks) * 100)) : 100;
+  const verified = !unverifiedReason && totalChecks > 0;
+  const score = totalChecks > 0 ? Math.max(0, Math.round(((totalChecks - failed) / totalChecks) * 100)) : 0;
   const report: ProductionIntegrityReport = {
     score,
+    verified,
+    unverifiedReason,
     totalChecks,
     divergences,
-    ok: failed === 0,
+    ok: verified && failed === 0,
     generatedAt: new Date().toISOString(),
     agentId,
     workDate,
     cycleId,
   };
   console.log("[PRODUCTION_INTEGRITY_FINISH]", {
-    score, totalChecks, divergences: failed, ok: report.ok,
+    score, verified, unverifiedReason, totalChecks, divergences: failed, ok: report.ok,
   });
   return report;
 }
